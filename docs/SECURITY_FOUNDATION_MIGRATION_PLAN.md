@@ -329,6 +329,93 @@ After a failed migration:
 
 Never blindly rerun failed SQL.
 
+### 16.1 Migration 0001 — Security roles and private schema rollback
+
+**Purpose:** Restore the database to its pre-Migration-0001 state if the migration must be reversed.
+
+**Important:** This procedure is intended for a controlled rollback in a disposable or explicitly approved environment. It must not be executed against hosted Supabase without separate approval.
+
+**Preconditions:**
+- Confirm Migration 0001 is the only migration that created or modified the affected objects.
+- Confirm no application tables, functions, or other objects depend on the JobPilot roles or schema.
+- Confirm no subsequent migration depends on these objects.
+- Take a backup where appropriate.
+- Stop application processes using the affected roles.
+
+**Step 1 — Restore default function privileges**
+
+Execute as a sufficiently privileged migration administrator:
+
+```sql
+SET ROLE jobpilot_owner;
+
+ALTER DEFAULT PRIVILEGES
+GRANT EXECUTE ON FUNCTIONS TO PUBLIC;
+
+SET ROLE postgres;
+```
+
+**Step 2 — Remove private schema**
+
+```sql
+SET ROLE jobpilot_owner;
+
+REVOKE ALL ON SCHEMA jobpilot
+FROM PUBLIC, anon, authenticated, service_role, jobpilot_app;
+
+DROP SCHEMA jobpilot RESTRICT;
+
+SET ROLE postgres;
+```
+
+`RESTRICT` intentionally prevents deletion if dependent objects remain.
+
+**Step 3 — Verify default privileges**
+
+Before dropping the owner role, verify that no default-privilege records remain for it:
+
+```sql
+SELECT *
+FROM pg_default_acl
+WHERE defaclrole = 'jobpilot_owner'::regrole;
+```
+
+Expected: zero rows.
+
+If records remain, stop and investigate. Do not force role deletion.
+
+**Step 4 — Drop restricted roles**
+
+Only after confirming that no dependencies remain:
+
+```sql
+DROP ROLE jobpilot_app;
+DROP ROLE jobpilot_owner;
+```
+
+**Step 5 — Verify restoration**
+
+```sql
+SELECT rolname
+FROM pg_roles
+WHERE rolname IN ('jobpilot_owner', 'jobpilot_app');
+
+SELECT schema_name
+FROM information_schema.schemata
+WHERE schema_name = 'jobpilot';
+```
+
+Both queries must return zero rows.
+
+Also verify that the original default privilege configuration has been restored.
+
+**Rollback limitations:**
+- This procedure assumes Migration 0001 is the sole source of the affected changes.
+- It must not remove objects created by later migrations.
+- It does not reverse unrelated database changes.
+- If any step fails, stop, inspect the database and prepare a revised recovery procedure.
+- Never use `DROP SCHEMA ... CASCADE` as a shortcut.
+
 ## 17. Completion criteria
 
 Security Foundation is complete only when:
