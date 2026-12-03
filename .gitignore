@@ -1,0 +1,66 @@
+# ==============================================================================
+# Environment variables & secrets (NEVER commit real credentials)
+# ==============================================================================
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Key & certificate files
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ==============================================================================
+# Backend (Python / FastAPI)
+# ==============================================================================
+backend/.venv/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# ==============================================================================
+# Frontend (Node.js / Next.js)
+# ==============================================================================
+frontend/node_modules/
+node_modules/
+frontend/.next/
+.next/
+frontend/out/
+out/
+frontend/build/
+.turbo/
+.vercel/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ==============================================================================
+# Supabase CLI local state
+# ==============================================================================
+supabase/.temp/
+supabase/.branches/
+
+# ==============================================================================
+# OS, Editor & Logs
+# ==============================================================================
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+*.swp
+*.swo
