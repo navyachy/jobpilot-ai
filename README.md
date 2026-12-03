@@ -1,52 +1,146 @@
 # JobPilot AI
 
-**JobPilot AI** is a multi-user, AI-assisted job search and application workspace designed to help job seekers discover relevant roles, understand how truthfully and closely they match, prepare verified application materials, track applications, and manage recruiter outreach and follow-ups.
+A multi-user, AI-assisted job-search and application workspace. JobPilot AI helps job seekers organise their search, evaluate role suitability, prepare evidence-based application materials, track applications, and manage recruiter outreach and follow-ups.
 
-> **Project Status:** Milestone 1 complete: Next.js frontend and FastAPI backend initialized and communicating successfully.
+> **Project status — 3 December 2026**
+> - Milestone 1: application skeleton implemented, tested, committed, and pushed to the private GitHub repository.
+> - Supabase project created.
+> - No application database tables or SQL migrations have been created.
+> - Supabase Auth is not yet integrated into the application.
+> - No resume upload, job-matching, AI, application-tracking, or email features are implemented.
+> - Database isolation and authentication security are design work, not completed controls.
 
----
+## Product principles
 
-## Core Product Principles
+- Multi-user separation is foundational.
+- Users remain in control of applications, messages, and consequential actions.
+- Job eligibility, candidate suitability, and opportunity quality are separate assessments.
+- Generated application content must be grounded in user-provided evidence.
+- The product must not fabricate qualifications, contacts, listings, statuses, or outcomes.
+- The application never submits job applications automatically.
+- Automation must be visible, pausable, auditable, and recoverable.
 
-JobPilot AI is built around strict user-trust, accuracy, and compliance boundaries:
+## Approved technology direction
 
-1. **Zero Fabrication:** Never invent qualifications, skills, work history, metrics, or recruiter contact details.
-2. **Human-in-the-Loop Applications:** Never automatically submit job applications on a user's behalf.
-3. **Approval-Gated Outreach:** Never send emails or messages without explicit user review and approval.
-4. **Transparent Matching:** Clearly explain *why* a job matches and highlight missing qualifications or gaps.
-5. **Respectful Discovery:** Honor job-board APIs, terms of service, rate limits, and access restrictions; never scrape disallowed sources.
-6. **Strict Multi-User Isolation:** Every user's profile, resumes, preferences, jobs, applications, contacts, and logs are strictly isolated from other users.
-7. **User Data Ownership:** Provide straightforward data export and complete account deletion.
-8. **Visible & Auditable Automation:** Log automated or AI-assisted actions with clear status, retry options, and pause controls.
+| Layer | Approved direction |
+|---|---|
+| Frontend | Next.js + TypeScript |
+| Backend | Python + FastAPI |
+| Database | Supabase PostgreSQL |
+| Authentication | Supabase Auth |
+| Database access | SQLAlchemy + psycopg from FastAPI |
+| Schema migrations | Supabase CLI SQL migrations; sole migration source of truth |
+| AI during early development | Mock provider; live provider not selected |
+| MVP job entry | Manual entry only |
+| Repository | Private GitHub repository |
+| Architecture | Modular monolith in a monorepo; separate frontend and backend runtimes |
 
----
+See `DECISIONS.md` for the authoritative decision register. If another document conflicts with it, resolve the conflict rather than silently choosing one.
 
-## Documentation Index
+## Repository layout
 
-| Document | Purpose |
-| :--- | :--- |
-| [Product Requirements](docs/PRODUCT_REQUIREMENTS.md) | Complete functional and non-functional requirements across MVP and later phases |
-| [MVP Scope](docs/MVP_SCOPE.md) | Realistic, beginner-friendly first release scope and explicit deferrals |
-| [Technical Options](docs/TECHNICAL_OPTIONS.md) | Candidate tech stack options, trade-offs, and licensing/cost questions to verify |
-| [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md) | Dependency-ordered build milestones from setup through post-MVP phases |
-| [Security Requirements](docs/SECURITY_REQUIREMENTS.md) | Authentication, data isolation, secrets, privacy, and safe AI output rules |
+```text
+jobpilot-ai/
+├── frontend/
+├── backend/
+├── docs/
+└── supabase/
+    └── migrations/
+```
 
----
+The current repository contains the frontend and backend skeletons, documentation, environment templates, and the Supabase migrations directory. The directory layout does not imply that database migrations or application features already exist.
 
-## Setup Placeholder
+## Current implementation
 
-> **Note:** Application code, package managers, environment configuration, and database schemas have not been created yet. Setup instructions will be added once the technical stack decisions in [`docs/TECHNICAL_OPTIONS.md`](docs/TECHNICAL_OPTIONS.md) are reviewed and approved.
+### Backend
+- FastAPI application entry point.
+- CORS configuration loaded through application settings.
+- `GET /health` health endpoint.
+- Basic pytest health test.
 
-### Planned Local Setup Flow (To Be Finalized)
+### Frontend
+- Next.js + TypeScript application.
+- Landing/skeleton page.
+- Reads `NEXT_PUBLIC_API_BASE_URL`.
+- Calls the backend health endpoint and displays connection status.
 
-1. Choose and approve the application stack (framework, database, auth, AI provider, job sources).
-2. Initialize the repository structure and dependency manifest.
-3. Configure local environment variables (`.env.example` -> `.env`, never committed).
-4. Initialize database migrations and seed/development configuration.
-5. Start the local development server and verify health/auth checks.
+### Verified checks
+- Backend pytest: one test passed at the Milestone 1 checkpoint.
+- Frontend production build: passed.
+- Frontend type check: passed.
+- Live frontend-to-backend health request: verified.
+- Changes committed as `cd39f4b` (`Complete Milestone 1 application skeleton`) and pushed to `main`.
 
----
+These are checkpoint results, not a claim that later changes have been tested.
 
-## Decisions Pending Approval
+## Development prerequisites and setup
 
-Before writing application code, the project owner needs to confirm the open architecture, API, licensing, and provider choices listed in [`docs/TECHNICAL_OPTIONS.md`](docs/TECHNICAL_OPTIONS.md) and [`docs/MVP_SCOPE.md`](docs/MVP_SCOPE.md).
+The development environment used for the Milestone 1 checkpoint was:
+- Windows 11, x64
+- Python 3.13.16
+- Node.js 26.14.0
+- npm 11.21.3
+- Git 2.55.0.windows.2
+
+These are recorded as tested environment versions, not as a final supported-version policy. Runtime support policy remains unresolved; do not upgrade or downgrade versions solely to make this document look current.
+
+Use the commands and dependency versions in the checked-in manifests and component READMEs as the source of truth. Before running setup commands, inspect:
+- `backend/requirements.txt`
+- `backend/README.md`
+- `frontend/package.json`
+
+The current skeleton can run locally without Supabase CLI. Supabase CLI is required before creating or applying the project's database migrations. Docker is required only if the team chooses to run the Supabase local development stack.
+
+Typical local services:
+- Frontend: `http://localhost:3000`
+- Backend: `http://localhost:8000`
+- Backend health endpoint: `http://localhost:8000/health`
+
+Do not commit real `.env` files or credentials. Start from the relevant `.env.example` templates and supply secrets only in local environment files excluded by `.gitignore`.
+
+## Supabase and credentials
+
+A Supabase project named `jobpilot-ai` exists in the `JobPilot AI` organisation, in the Mumbai region. The project currently uses the free plan.
+
+The frontend may use the Supabase **publishable key** in a `NEXT_PUBLIC_*` variable when browser-side Supabase functionality is deliberately implemented. A publishable key is not a database password. Never put a Supabase secret key, legacy service-role key, database password, JWT signing secret, or other privileged credential in frontend code or any `NEXT_PUBLIC_*` variable.
+
+The intended browser-to-backend API pattern is:
+
+```text
+Browser -- Authorization: Bearer <Supabase access token> --> FastAPI
+```
+
+FastAPI must validate the token before trusting its identity claims. The database security foundation is not implemented yet. Do not connect FastAPI using the PostgreSQL `postgres` role for normal user requests.
+
+## Current next milestone
+
+The next work is a read-only inspection and approved design of the Supabase security foundation:
+1. Inspect project JWT signing configuration without rotating keys.
+2. Inspect available PostgreSQL connection modes and networking requirements.
+3. Audit Data API exposure, schema access, grants, and default privileges.
+4. Finalise the restricted application database role and transaction identity design.
+5. Create reviewed SQL migrations and database-level isolation tests.
+6. Implement and test JWT validation and authenticated API access.
+7. Implement frontend authentication and end-to-end isolation tests.
+
+Do not implement resume uploads or other user-data features before the database isolation and authentication foundation is tested.
+
+## Documentation
+
+- `DECISIONS.md` — authoritative approved decisions, design directions, unresolved questions, and recommendations.
+- `PRODUCT_REQUIREMENTS.md` — product behaviour and trust requirements.
+- `MVP_SCOPE.md` — MVP boundaries and staged delivery.
+- `ARCHITECTURE.md` — system and security architecture.
+- `SECURITY_REQUIREMENTS.md` — security requirements and verification criteria.
+- `IMPLEMENTATION_PLAN.md` — execution sequence and gates.
+- `DEVELOPMENT_ROADMAP.md` — staged product roadmap.
+- `TECHNICAL_OPTIONS.md` — historical technology research and current resolution map.
+
+## Non-goals for the MVP
+
+- Scraping LinkedIn, Naukri, Indeed, or other sites.
+- Automatically submitting job applications.
+- Automatically sending recruiter messages or emails.
+- Guessing recruiter email addresses.
+- Claiming guaranteed interviews, replies, or job offers.
+- Selecting a live AI provider before privacy, pricing, and quality comparisons are completed.

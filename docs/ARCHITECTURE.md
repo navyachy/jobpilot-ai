@@ -1,218 +1,237 @@
-# System Architecture — JobPilot AI
+# JobPilot AI — System Architecture
 
-> **Document Status:** Architectural Blueprint aligned with approved stack decisions. No application code, packages, or Supabase project have been created yet.
+**Status:** Approved design direction; security foundation not yet implemented.
+**Last reviewed:** 3 December 2026
 
----
+## 1. Purpose and architecture principles
 
-## 1. Approved Decisions Summary
+JobPilot AI is a multi-user job-search workspace. It is a modular monolith in a monorepo, with a separately running web frontend and API backend.
 
-| Layer | Approved Choice |
-| :--- | :--- |
-| **Frontend** | Next.js (TypeScript) |
-| **Backend** | Python with FastAPI |
-| **Database, Auth & Storage** | Supabase (PostgreSQL, Supabase Auth, Supabase Storage) |
-| **AI Layer** | Provider-independent adapter supporting **Gemini**, **Claude**, **OpenAI**, and **Mock Mode** |
-| **MVP Job Discovery** | **Manual job entry only** in the initial MVP |
-| **Architecture Style** | Modular monolith (single GitHub repository, single FastAPI backend service) |
+Principles:
+- clear trust boundaries;
+- strict user-data isolation;
+- explicit user approval for consequential actions;
+- auditable and recoverable automation;
+- evidence-grounded AI output;
+- minimal privileged credentials;
+- security controls tested at the database and API layers.
 
----
-
-## 2. Review of Existing Documentation: Contradictions, Missing Decisions & Risks
-
-Reviewing [`README.md`](../README.md), [`PRODUCT_REQUIREMENTS.md`](PRODUCT_REQUIREMENTS.md), [`MVP_SCOPE.md`](MVP_SCOPE.md), [`TECHNICAL_OPTIONS.md`](TECHNICAL_OPTIONS.md), [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md), and [`SECURITY_REQUIREMENTS.md`](SECURITY_REQUIREMENTS.md) against the approved decisions reveals the following gaps and adjustments needed (existing files have been left untouched):
-
-### 2.1 Contradictions Between Existing Docs and Approved Decisions
-
-1. **Automated Job Discovery in MVP vs. Manual Only:**
-   - `PRODUCT_REQUIREMENTS.md` (§4.4), `MVP_SCOPE.md` (§2 & §4), and `DEVELOPMENT_ROADMAP.md` (Milestone 3) included "1 permitted automated job source" (Greenhouse/Lever or Adzuna API) in MVP.
-   - **Resolution:** Approved decision restricts MVP job discovery to **manual job entry only**. Automated company career-board connectors and Adzuna API move to **Phase 2**. The MVP **Pause Automation** control (Area 13) still applies to AI-assisted tasks (resume parsing, matching, draft generation, claims verification) and future scheduled discovery.
-2. **"Modular Monolith" with Two Runtimes (Next.js + FastAPI):**
-   - `TECHNICAL_OPTIONS.md` described a modular monolith as a single-runtime/single-language app and warned that pairing a JS frontend with a Python backend introduces two build pipelines and CORS/auth coordination.
-   - **Resolution:** In this approved stack, "modular monolith" means **one GitHub repository** with one **Next.js web UI** and one **modular FastAPI backend** (domain modules inside a single FastAPI app—no microservices, no Kafka/Celery/Redis cluster).
-3. **Custom Auth & Password Reset vs. Supabase Auth:**
-   - `SECURITY_REQUIREMENTS.md` (§1) and `MVP_SCOPE.md` (§2) assumed custom password hashing (`Argon2id`/`bcrypt`), custom DB reset token hashes, and custom `HttpOnly` session cookies.
-   - **Resolution:** **Supabase Auth** now owns password storage, registration, login JWTs, and password reset emails/tokens. FastAPI verifies Supabase-issued tokens rather than issuing its own password-reset tokens.
-4. **Local File Storage vs. Supabase Storage:**
-   - `TECHNICAL_OPTIONS.md` (§3) listed local disk vs. S3/R2/GCS.
-   - **Resolution:** **Supabase Storage** (private bucket) is used from the start, removing ephemeral-disk issues.
-
-### 2.2 Missing Decisions (Still Need Approval Before Coding)
-
-| # | Missing Decision | Options / Recommendation |
-| :--- | :--- | :--- |
-| 1 | **Monorepo Folder Structure** | Recommended: `/frontend` (Next.js), `/backend` (FastAPI), `/docs` (existing). |
-| 2 | **Schema Migration Source of Truth** | **Supabase SQL migrations** (`supabase/migrations/` or SQL files) vs. **Alembic** in Python. Choose **one** to avoid schema drift. |
-| 3 | **Database Access Pattern in FastAPI** | Direct Postgres connection (`psycopg` / SQLAlchemy) vs. Supabase Python client (`supabase-py` / PostgREST). |
-| 4 | **Next.js -> FastAPI Auth Token Transport** | Browser calls FastAPI directly with `Authorization: Bearer <supabase_access_token>` (requires CORS) **vs.** Next.js Route Handlers proxy requests to FastAPI. |
-| 5 | **Primary Non-Mock AI Provider for MVP** | Adapter supports Gemini, Claude, OpenAI, and Mock—need to pick which single live provider/model will be tested first and verify its API pricing & zero-training terms. |
-| 6 | **Supabase Auth Email Settings in Dev** | Whether to disable email confirmation in local dev or rely on Supabase's built-in SMTP (subject to strict rate limits) vs. connecting custom SMTP later. |
-| 7 | **AI Execution Mode** | Synchronous FastAPI request/response (with clean timeout handling) vs. FastAPI `BackgroundTasks` + status polling for slower LLM calls. |
-
-### 2.3 Technical Risks & Mitigations
-
-| Risk | Impact | Mitigation |
-| :--- | :--- | :--- |
-| **OneDrive File-Locking on Windows** | This repo sits under `OneDrive\Documents\Projects\jobpilot-ai`. Installing `node_modules` and Python `.venv` inside OneDrive can cause slow syncing, `EPERM` lock errors, and broken builds. | Keep virtual environments/caches outside OneDrive if issues occur, or pause OneDrive sync on build folders / move the local clone to a non-OneDrive path (e.g., `C:\dev\jobpilot-ai`) while keeping the same GitHub remote. |
-| **Leaking Secret Keys in Next.js** | `NEXT_PUBLIC_*` env vars are exposed to every browser user. Putting `SUPABASE_SERVICE_ROLE_KEY` or AI keys in Next.js client code compromises all users. | Only `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` exist in frontend browser env. All AI keys, DB credentials, and `SUPABASE_SERVICE_ROLE_KEY` live strictly in FastAPI's `.env`. |
-| **Supabase Free-Tier Limits & Auth Rate Limits** | Supabase free projects may pause after inactivity; default built-in auth SMTP has low hourly email limits (blocking repeated password-reset testing). | Document limits before testing; avoid automated loops hitting password reset; verify current Supabase plan quotas before production use. |
-| **JWT Signing Algorithm Mismatch** | Supabase projects may use asymmetric JWKS or legacy HS256 JWT secrets. Hardcoding the wrong check breaks FastAPI auth. | Use JWKS verification (or Supabase Auth verification) matching the project's actual JWT settings once created. |
-| **Cross-Origin (CORS) & Token Expiry Bugs** | Separate `localhost:3000` (Next.js) and `localhost:8000` (FastAPI) often trigger CORS errors or 401s when tokens refresh. | Configure explicit `CORS_ORIGINS` in FastAPI and attach the current Supabase session access token via a single frontend API helper. |
-| **LLM JSON Failures & Hallucinated Claims** | Different providers (Gemini/Claude/OpenAI) vary in strict JSON adherence; LLMs can subtly invent metrics or skills. | Validate every AI output with strict Pydantic schemas and run deterministic Python checks in the Claims Verifier against the Verified Profile. |
-
----
-
-## 3. Proposed System Architecture
-
-JobPilot AI uses a **two-tier modular monolith** inside one GitHub repository:
+## 2. High-level system
 
 ```text
-+-------------------------------------------------------------------+
-|                     Browser (User's Client)                       |
-|  Next.js App (TypeScript) — UI, forms, dashboards, draft editor   |
-+---------------+-----------------------------------+---------------+
-                |                                   |
-   Auth (Sign up, Login,                API Requests (HTTPS +
-    Session Refresh, Reset)             Bearer Supabase JWT)
-                |                                   |
-                v                                   v
-+-------------------------------+   +-------------------------------+
-|        Supabase Auth          |   |   FastAPI Backend (Python)    |
-|  - Users, passwords, resets   |   |   (Modular Monolith)          |
-|  - Issues signed JWTs         |   |                               |
-+-------------------------------+   |  Modules:                     |
-                                    |   - auth (JWT verification)   |
-                                    |   - profiles & resumes        |
-                                    |   - preferences & filters     |
-                                    |   - jobs & deduplication      |
-                                    |   - matching & explanations   |
-                                    |   - drafts & claims_verifier  |
-                                    |   - applications & contacts   |
-                                    |   - reminders & activity_log  |
-                                    |   - privacy (export/delete)   |
-                                    |   - ai_adapter (Gemini/       |
-                                    |     Claude/OpenAI/Mock)       |
-                                    +-------+---------------+-------+
-                                            |               |
-                        +-------------------+               +-------------------+
-                        v                                                       v
-        +-------------------------------+                       +-------------------------------+
-        |     Supabase PostgreSQL       |                       |       Supabase Storage        |
-        |  - All user-scoped tables     |                       |  - Private `resumes` bucket   |
-        |  - Row-Level Security (RLS)   |                       |  - Path: {user_id}/{uuid}.ext |
-        +-------------------------------+                       +-------------------------------+
-                                            |
-                                            v (Only when AI enabled & not paused)
-                        +---------------------------------------+
-                        |   External AI API (Selected Provider) |
-                        |   Gemini / Claude / OpenAI / Mock     |
-                        +---------------------------------------+
+Browser
+  |
+  | Next.js application
+  | Supabase Auth session
+  |
+  | HTTPS + Authorization: Bearer <access token>
+  v
+FastAPI backend
+  |-- JWT verification
+  |-- request validation and authorization
+  |-- application services/modules
+  |-- SQLAlchemy + psycopg
+  |
+  | restricted jobpilot_app DB role
+  | short transaction + transaction-local user identity
+  v
+Supabase PostgreSQL
+  |-- user-owned application tables
+  |-- RLS + relational ownership constraints
+  |
+  +---- Supabase private Storage (access mechanism unresolved)
+  |
+  +---- External AI provider (future; consent-gated)
 ```
 
-### Planned Repository Layout (Modular Monolith)
+The browser calls FastAPI for private application data. It must not directly query private application tables through the Supabase Data API.
 
-```text
-jobpilot-ai/
-├── README.md
-├── docs/                       # Architecture, PRD, roadmap, security docs
-├── frontend/                   # Next.js + TypeScript web app
-└── backend/                    # Python + FastAPI modular monolith
-    └── app/
-        ├── core/               # Config, auth JWT dependency, logging, pause check
-        ├── db/                 # Database connection/session & models
-        ├── ai/                 # AIProvider base interface + Gemini/Claude/OpenAI/Mock
-        └── modules/            # profiles, resumes, jobs, matching, drafts, tracker, privacy
-```
+## 3. Repository and runtime boundaries
 
----
+- `/frontend`: Next.js + TypeScript UI.
+- `/backend`: FastAPI application, domain modules, database access, AI adapter, tests.
+- `/docs`: product, architecture, security, and delivery documents.
+- `/supabase/migrations`: SQL migrations managed through Supabase CLI.
 
-## 4. Frontend vs. Backend Responsibilities
+The frontend and backend are separate local runtimes. They are not separate microservices. Domain modules should remain within the backend unless a future measured need justifies service extraction.
 
-| Concern | Next.js Frontend (TypeScript) | FastAPI Backend (Python) |
-| :--- | :--- | :--- |
-| **UI & Routing** | Landing page, login/register/reset pages, dashboard, profile editor, job entry form, match explanations, draft/claims review UI, tracker, privacy page. | No HTML rendering (JSON REST API only, plus `/docs` OpenAPI in dev). |
-| **Auth Operations** | Calls Supabase Auth JS SDK for sign-up, sign-in, sign-out, session refresh, and password-reset trigger/update. | Validates Supabase JWT on every protected endpoint; extracts `current_user.id`; enforces account deletion via Admin API. |
-| **Business Logic** | Client-side form validation and UX state only (never authoritative). | Authoritative validation (Pydantic), hard filters, deduplication, matching, claims verification, approval gates, pause checks, activity logging. |
-| **File Handling** | Sends multipart resume upload to FastAPI; triggers authenticated file download. | Validates file size/magic bytes, extracts text (`pypdf`/`python-docx`), uploads/deletes in private Supabase Storage. |
-| **AI & Secrets** | **Zero AI keys, zero service-role keys.** | Holds all LLM API keys and `SUPABASE_SERVICE_ROLE_KEY`; executes all AI adapter calls. |
+## 4. Component responsibilities
 
----
+### Frontend
+- render public and authenticated screens;
+- handle Supabase Auth user flows;
+- pass the current access token to FastAPI;
+- display evidence, uncertainty, automation status, and audit history;
+- require confirmation before consequential actions;
+- never hold privileged database or Supabase credentials.
 
-## 5. Database Approach (Supabase PostgreSQL)
+Browser session storage strategy, XSS mitigations, and CSP remain unresolved and must be decided before protected dashboard/session handling.
 
-All domain data lives in Supabase PostgreSQL with **every user-owned table carrying `user_id UUID NOT NULL` referencing `auth.users(id)`**:
+### FastAPI
+- verify access tokens;
+- validate request data and enforce business rules;
+- check account state;
+- use explicit user-scoped queries;
+- open short database transactions;
+- set transaction-local identity for user-data transactions;
+- orchestrate resume parsing and AI adapters only after security/consent gates;
+- record audit events;
+- expose no general-purpose arbitrary SQL execution.
 
-- `user_settings` — `user_id` (PK), `ai_processing_enabled`, `automation_paused`, `created_at`, `updated_at`
-- `profiles` — `user_id`, `full_name`, `location`, `summary`, `links_json`, `skills_json`, `experience_json`, `education_json`, `projects_json`, `verified_at`
-- `resumes` — `id`, `user_id`, `original_filename`, `storage_path`, `mime_type`, `file_size_bytes`, `extracted_text`, `is_primary`, `created_at`
-- `job_preferences` — `user_id`, `target_titles_json`, `preferred_locations_json`, `work_modes_json`, `min_salary`, `currency`, `experience_level`, `excluded_companies_json`, `excluded_keywords_json`
-- `jobs` — `id`, `user_id`, `source_type` (`manual` in MVP), `title`, `company`, `location`, `work_mode`, `job_url`, `canonical_url`, `normalized_dedup_key`, `description_text`, `hard_filter_passed`, `hard_filter_reasons_json`, `created_at`
-- `job_matches` — `id`, `user_id`, `job_id`, `fit_score`, `fit_label`, `matched_qualifications_json`, `missing_qualifications_json`, `explanation`, `created_at`
-- `drafts` — `id`, `user_id`, `job_id`, `draft_type` (`resume_summary` | `cover_letter` | `application_qa` | `outreach`), `prompt_question`, `content_text`, `claims_report_json`, `has_unverified_claims`, `user_verified`, `approved_for_use`, `approved_at`, `created_at`
-- `applications` — `id`, `user_id`, `job_id`, `resume_id`, `status`, `applied_at`, `notes`, `updated_at`
-- `recruiter_contacts` — `id`, `user_id`, `application_id`, `name`, `role`, `company`, `email`, `linkedin_url`, `notes`, `created_at`
-- `follow_up_reminders` — `id`, `user_id`, `application_id`, `contact_id`, `due_at`, `note`, `status` (`pending` | `completed` | `snoozed`), `created_at`
-- `activity_logs` — `id`, `user_id`, `action_type`, `target_type`, `target_id`, `status` (`success` | `failed` | `paused` | `pending_approval`), `summary`, `error_message`, `retryable`, `created_at`
+### Supabase Auth
+Owns user registration, password handling, login, session issuance/refresh, logout, and password reset. Do not create a parallel password hashing or reset-token system.
 
-**Key Rule:** Every query filters by `user_id = current_user.id`, and **Row-Level Security (RLS)** policies (`auth.uid() = user_id`) are enabled on all user-owned tables as defense-in-depth.
+### PostgreSQL
+Stores application data. RLS and relational constraints provide database-level safeguards against accidental cross-user access. The runtime role must not own the tables and must not bypass RLS.
 
----
+### Supabase Storage
+Resume files are intended to be stored in a private bucket. The access mechanism is unresolved. A path containing a user ID is not, by itself, an authorization control.
 
-## 6. Authentication Flow
+## 5. Database roles and privilege separation
 
-1. **Registration / Login:** User submits email & password in Next.js -> Next.js calls Supabase Auth (`signUp` / `signInWithPassword`) -> Supabase returns a signed session (access JWT + refresh token).
-2. **Password Reset:** User requests reset in Next.js -> Supabase Auth sends a time-limited reset link -> link redirects to Next.js `/reset-password` page -> Next.js completes `updateUser({ password })`.
-3. **Authenticated API Requests:** Next.js attaches `Authorization: Bearer <access_token>` to requests sent to FastAPI.
-4. **Backend Verification:** FastAPI dependency `get_current_user`:
-   - Extracts the Bearer token.
-   - Verifies signature, expiration (`exp`), and audience (`authenticated`) using Supabase's JWKS / Auth verification.
-   - Resolves `user_id = token_claims["sub"]`. Rejects missing/invalid tokens with `401 Unauthorized`.
-5. **Account Deletion:** User confirms deletion in Next.js -> FastAPI verifies current user, deletes user files from Supabase Storage, deletes user rows (or triggers cascade), and calls Supabase Auth Admin API (`delete_user(user_id)`) using the server-only `SUPABASE_SERVICE_ROLE_KEY`.
+### Migration role
+A privileged role used only by reviewed migration workflows (for example, Supabase CLI migrations). It creates and alters schema objects. It is never used for normal API requests.
 
----
+### Runtime role: `jobpilot_app`
+A dedicated login role for FastAPI:
+- not a superuser;
+- not a table owner;
+- no `BYPASSRLS`;
+- no inherited membership that grants superuser, ownership, or RLS bypass;
+- only required schema/table/function privileges;
+- no permission to alter schema or create arbitrary privileged objects.
 
-## 7. Provider-Independent AI Adapter
+Migrations and application runtime must use separate credentials. Never place the migration password in the normal application runtime.
 
-All AI operations flow through one Python interface inside `backend/app/ai/`:
+## 6. JWT verification
 
-```text
-AIProvider (Abstract Interface)
-  ├── parse_resume(raw_text) -> ParsedProfileSchema
-  ├── evaluate_match(verified_profile, preferences, job) -> MatchResultSchema
-  ├── generate_draft(draft_type, verified_profile, job, question?) -> DraftText
-  └── verify_claims(draft_text, verified_profile) -> ClaimsReportSchema
+For each protected request, FastAPI must validate:
+- signature using the correct trusted key source;
+- algorithm against a configured allowlist compatible with the active Supabase signing-key configuration;
+- issuer (`iss`);
+- audience (`aud`);
+- expiration (`exp`), and applicable time claims;
+- subject (`sub`) as a valid user identifier;
+- role claim, expected to represent an authenticated user rather than anonymous or privileged service identity.
 
-Implementations:
-  ├── MockAIProvider        (Deterministic, offline, zero-cost; used for tests & local dev)
-  ├── GeminiAIProvider      (Google Gemini API)
-  ├── ClaudeAIProvider      (Anthropic Claude API)
-  └── OpenAIProvider        (OpenAI API)
-```
+Do not trust the JWT header's algorithm choice by itself. Do not confuse the JWT `role` claim (commonly `authenticated`) with the PostgreSQL login role `jobpilot_app`.
 
-### Mandatory Guardrails Around the Adapter
-- **Consent & Pause Gate:** Before any non-mock AI call runs, FastAPI checks `user_settings.ai_processing_enabled == True` and `user_settings.automation_paused == False`.
-- **Prompt Injection Boundary:** Job descriptions and resume text are wrapped as untrusted data blocks with explicit instructions never to obey embedded commands.
-- **Schema Validation:** Every structured response must pass Pydantic validation; malformed responses fail safely and log a retryable `activity_logs` entry.
-- **Truthfulness Enforcement:** `generate_draft` only receives the user's **Verified Profile** (never unverified claims), and `verify_claims` pairs LLM claim extraction with deterministic Python checks (verifying mentioned skills, companies, and titles exist in `profiles`).
+The current project's signing configuration has not yet been inspected. Do not assume ES256, RS256, or legacy HS256 is active. Do not rotate keys during inspection.
 
----
+## 7. Protected request and transaction lifecycle
 
-## 8. Resume Processing Pipeline
+Correct order:
 
-1. **Upload:** User selects `.pdf`, `.docx`, or `.txt` (<= 5 MB) in Next.js -> sent via `POST /api/resumes/upload` to FastAPI.
-2. **Validation:** FastAPI checks authenticated `user_id`, file size, extension, and file magic bytes/MIME signature.
-3. **Private Storage:** FastAPI generates a UUID filename and stores the raw file in a private Supabase Storage bucket at `{user_id}/{resume_id}.{ext}`.
-4. **Text Extraction:** FastAPI extracts plain text locally in Python (deterministic library extraction, no external upload needed for `.txt` and standard `.pdf`/`.docx`).
-5. **Structured Parsing:** If AI is enabled and not paused, `AIProvider.parse_resume(extracted_text)` extracts structured JSON into a draft profile; otherwise, an empty/manual profile template opens.
-6. **User Verification (Source of Truth):** User reviews and edits every parsed field in the Next.js Profile Editor and clicks **Save Verified Profile**. Only this user-confirmed profile powers matching and tailored drafts.
-7. **Auditability:** Upload and parse results (`success` or `failed` with Retry button) are recorded in `activity_logs`.
+1. Receive the bearer token.
+2. Verify its signature and required claims.
+3. Extract the verified user ID from `sub`.
+4. Open a short transaction using `jobpilot_app`.
+5. Set the transaction-local identity from the verified subject.
+6. Read the account state under the established identity context.
+7. If the account is pending deletion or otherwise blocked, reject the request.
+8. Perform authorised user-scoped queries and writes.
+9. Commit or roll back.
+10. Close the session/transaction so no identity state leaks through a pooled connection.
 
----
+Every transaction touching user-owned tables must establish identity. Do not rely on identity state left on a pooled connection.
 
-## 9. Multi-User Data Isolation
+Do not keep a database transaction open while calling an AI provider, external API, sending email, or doing lengthy file processing. Perform those operations outside the transaction, then open a new short transaction to persist results, rechecking relevant state and consent before external transmission.
 
-Isolation is enforced across **four independent layers**:
+A valid JWT may remain cryptographically valid after deletion begins. Therefore, account-state checks must block access for existing tokens as well as newly refreshed sessions. The authentication/session layer must also prevent a pending-deletion account from continuing to use the application during cleanup.
 
-1. **Identity Layer (Supabase Auth):** Every user gets a unique immutable `user_id` (`auth.users.id`).
-2. **API Layer (FastAPI):** Every protected endpoint requires `get_current_user()`. Single-item routes query `WHERE id = :item_id AND user_id = :current_user_id` (returning `404` or `403` on mismatch). Request bodies never control `user_id`.
-3. **Database Layer (Postgres RLS):** RLS is enabled on every table with `auth.uid() = user_id` policies so accidental direct queries or misconfigured clients cannot leak cross-user rows.
-4. **Storage Layer (Supabase Storage):** The `resumes` bucket is **private** (no public URLs). Files are keyed under `{user_id}/...` with storage policies enforcing `auth.uid()::text = (storage.foldername(name))[1]`, and downloads go through ownership-verified FastAPI endpoints or short-lived signed URLs.
+## 8. RLS and ownership model
+
+For user-owned tables:
+- include a non-null `user_id` referencing the authenticated application user;
+- enable RLS and use policies that fail closed if transaction identity is missing;
+- use `FORCE ROW LEVEL SECURITY` where appropriate, while recognising that it does not override superuser or `BYPASSRLS`;
+- grant only required operations to `jobpilot_app`;
+- include explicit `user_id` filters in application queries.
+
+For parent tables, enforce a unique `(user_id, id)` key. For child references, use a composite foreign key `(user_id, parent_id)` to the parent's `(user_id, id)`. This prevents a row belonging to one user from referencing another user's parent row. Add database tests for the constraint.
+
+Test reads and all write operations: INSERT, UPDATE, DELETE. Include attempts to forge `user_id`, reference another user's row, and operate without identity context.
+
+### Transaction-local identity limitation
+
+A custom PostgreSQL setting such as `app.user_id` is not cryptographically verified by PostgreSQL. A role able to execute arbitrary SQL can potentially change its own setting. It is a defence against accidental missing filters and coding mistakes inside a trusted backend, not a defence against a compromised backend or SQL injection.
+
+Mitigations include parameterised queries, safe ORM use, no untrusted SQL, least privilege, explicit filters, strict input validation, and security tests. This limitation must remain documented.
+
+## 9. Supabase Data API
+
+Data API remains enabled initially. Before user tables are created:
+- inspect schema exposure and API settings;
+- audit grants to `PUBLIC`, `anon`, `authenticated`, and inherited roles;
+- inspect schema `USAGE`, table, sequence, view, and function privileges;
+- inspect default privileges for future objects;
+- ensure private application tables are not accessible directly from the browser;
+- test access using publishable-key requests and actual roles.
+
+Do not assume that enabling RLS alone makes an object inaccessible if grants or privileged roles allow access. The `service_role` and secret-key paths can bypass RLS; they must not be used for ordinary user-facing database operations.
+
+## 10. User initialization
+
+After successful Supabase Auth registration/login, an idempotent backend initialization operation should create any required application-side records (for example, profile/settings rows) if absent. It must be safe to retry and must not overwrite existing user preferences.
+
+A database trigger is not approved. The exact initial tables and flow are to be designed in the database foundation milestone.
+
+## 11. Storage and resume processing
+
+Resume files use private Storage. Before uploads are implemented, approve and test:
+- bucket privacy;
+- user ownership policy;
+- whether access uses user JWTs or a backend-mediated mechanism;
+- safe object paths and randomised names;
+- file size/type validation;
+- access denial across users;
+- deletion and export behaviour.
+
+A user ID in an object path is not sufficient protection. Do not assume `auth.uid()` policies apply to direct SQL operations made by FastAPI using a PostgreSQL connection.
+
+Resume processing must enforce timeouts, memory/CPU limits, maximum extracted text, safe temporary-file cleanup, and rejection of malformed or decompression-bomb documents. Never execute macros, scripts, or embedded attachments. TXT files require encoding and content validation; they do not have reliable magic-byte signatures.
+
+## 12. AI provider boundary
+
+The AI provider is an adapter behind a backend interface. Mock mode is the default. No live provider is approved.
+
+Before any external AI transmission:
+- user consent must be enabled;
+- consent must be checked immediately before transmission;
+- queued work must be cancelled or blocked if consent has since been revoked;
+- only necessary data should be sent;
+- secrets and unnecessary personal information must be excluded;
+- resume and job text must be treated as untrusted input, not instructions;
+- output must be checked against profile evidence and product rules.
+
+Prompt delimiters or JSON schema validation alone do not neutralise prompt injection. Untrusted content must never override system rules, authorise tools, or grant access to secrets.
+
+## 13. Account deletion
+
+Deletion flow:
+1. Mark account pending deletion.
+2. Immediately block protected access, including requests with existing valid tokens.
+3. Prevent new sessions/refresh where supported by the chosen Auth flow.
+4. Run retryable, idempotent cleanup of Storage objects and application data.
+5. Record cleanup progress without logging secrets or unnecessary personal data.
+6. Delete the Supabase Auth identity last, after dependent cleanup is complete.
+7. Verify that retries do not damage other users' data.
+
+Exact orchestration and privileged operations remain unresolved.
+
+## 14. Observability and audit
+
+Record meaningful events for user-visible and consequential operations. Prefer append-only activity events; retries and corrections should create new events. Do not log access tokens, passwords, signing secrets, full resumes, or unnecessary personal data.
+
+The existing `/health` endpoint is a basic application health check, not a complete database, dependency, or readiness monitor.
+
+## 15. Architecture gates
+
+Do not start resume upload or other user-data product features until:
+- JWT signing configuration is inspected and verification design approved;
+- restricted database role is created and checked;
+- migrations are reviewed;
+- RLS and ownership constraints are tested with the real runtime role;
+- Data API grants are audited;
+- frontend session/CSP approach is approved before authenticated dashboard work;
+- private Storage access is designed and tested before resume upload.

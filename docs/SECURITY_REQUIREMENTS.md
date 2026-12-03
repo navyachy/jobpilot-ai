@@ -1,98 +1,168 @@
-# Security, Privacy & Safe AI Requirements — JobPilot AI
+# JobPilot AI — Security Requirements
 
-Because JobPilot AI stores sensitive personal career documents (resumes, contact info, job history, recruiter contacts, application statuses), security, multi-user isolation, and truthful AI behavior are **foundational requirements**, not afterthoughts.
+**Status:** Requirements and design; implementation is pending unless explicitly stated below.
+**Last reviewed:** 3 December 2026
 
----
+## 1. Current security status
 
-## 1. Authentication & Session Security
+Implemented:
+- `.gitignore` excludes real environment files and common secret/key artifacts.
+- Environment example files contain placeholders only.
+- Private GitHub repository.
+- Basic FastAPI/Next.js skeleton.
 
-- **Password Storage:** Hash passwords using a modern adaptive algorithm (`Argon2id` or `bcrypt` with appropriate work factor). Never store or log plaintext passwords.
-- **Password Reset:**
-  - Generate cryptographically random, single-use reset tokens.
-  - Store only a cryptographic hash of the reset token in the database with a short expiration (e.g., 15–60 minutes).
-  - Never disclose whether an email exists on the password reset request screen (return a generic confirmation message).
-  - Invalidate active sessions upon password change/reset.
-- **Session & Cookie Hygiene:**
-  - Use `HttpOnly`, `SameSite=Lax` (or `Strict`), and `Secure` (in HTTPS production) cookies for session/auth tokens.
-  - Enforce CSRF protection on state-changing requests.
-- **Abuse Prevention:**
-  - Apply rate limiting and lockout/backoff to login, registration, and password reset endpoints to mitigate brute-force and credential-stuffing attacks.
+Not implemented:
+- Supabase Auth integration.
+- JWT verification.
+- Application database schema or migrations.
+- Restricted `jobpilot_app` database role.
+- RLS policies or ownership constraints.
+- Database isolation tests.
+- Storage access policies.
+- Account deletion workflow.
+- AI consent enforcement.
 
----
+Do not describe planned controls as active protections.
 
-## 2. Multi-User Data Isolation (Tenant Isolation)
+## 2. Authentication and sessions
 
-- **Strict Ownership Enforcement:** Every domain table (`profiles`, `resumes`, `preferences`, `jobs`, `matches`, `drafts`, `applications`, `recruiter_contacts`, `reminders`, `activity_logs`) must carry a non-null `user_id` foreign key.
-- **Authorization on Every Query:** All reads, updates, and deletes must scope by the authenticated `current_user.id` on the server side—never trust a `user_id` supplied in a request body or query parameter.
-- **IDOR Prevention:** Use opaque/UUID identifiers or strict ownership checks on every single-record endpoint (e.g., `GET /applications/:id`, `GET /resumes/:id/download`) so User A cannot enumerate or access User B's records.
-- **Private File Isolation:** Uploaded resumes must never be placed in a publicly served static folder. Serve downloads only through an authenticated server check verifying ownership (or short-lived signed URLs scoped to that check).
-- **Mandatory Automated Tests:** Maintain integration tests specifically asserting cross-user access returns `403 Forbidden` or `404 Not Found` across all endpoints.
+- Supabase Auth is the sole authentication authority.
+- Do not implement custom password storage, password hashing, reset-token tables, or a parallel authentication system.
+- Protected browser-to-API calls use a bearer access token.
+- FastAPI verifies signature, configured algorithm, issuer, audience, expiry, subject, and expected authenticated role before trusting claims.
+- Reject malformed, expired, incorrectly signed, wrong-issuer, wrong-audience, anonymous, or privileged tokens.
+- Treat the JWT `role` claim and PostgreSQL `jobpilot_app` role as separate concepts.
+- Inspect the actual Supabase signing configuration before selecting the verifier. Never infer the algorithm from an untrusted token header alone.
+- Do not rotate keys during inspection.
+- Decide browser session storage, refresh handling, XSS protections, and CSP before protected dashboard/session implementation.
+- Pending-deletion accounts must be blocked even when an existing JWT remains valid. Prevent continued access through refresh/new sessions as supported by the selected flow.
 
----
+## 3. Secrets and credentials
 
-## 3. Secrets & Configuration Management
+- Never commit `.env` files, database passwords, JWT secrets, signing keys, service-role keys, or access tokens.
+- Never expose secret/service-role keys in frontend code or `NEXT_PUBLIC_*`.
+- Keep migration credentials separate from runtime credentials.
+- Ordinary FastAPI requests use the restricted `jobpilot_app` role.
+- Do not configure a general-purpose elevated service key by default.
+- Add elevated credentials only for a specific reviewed operation; restrict access, scope, rotation, and logging.
+- Redact credentials and personal data from logs and error responses.
 
-- **No Secrets in Git:** API keys (AI provider, job APIs, email service, session signing keys, DB credentials) must live in environment variables (`.env` locally, secret manager in deployment) and never be committed to source control.
-- **`.env.example` Only:** Commit only a template `.env.example` containing variable names with placeholder values.
-- **Server-Side Only:** Third-party API keys (LLM, Adzuna, email) must only ever be read on the backend server—never exposed to browser JavaScript bundles or client responses.
-- **Safe Logging:** Redact authorization headers, session cookies, reset tokens, and API keys from server logs and error traces.
+## 4. Database security and tenant isolation
 
----
+### Runtime role
+`jobpilot_app` must be:
+- a non-superuser;
+- not the owner of user tables;
+- without `BYPASSRLS`;
+- without inherited privileges that grant ownership, superuser, or RLS bypass;
+- granted only required schema, table, sequence, and function permissions.
 
-## 4. File Upload & Input Security
+Migrations use a separate privileged workflow. The backend must never use the table-owning `postgres` role for ordinary requests.
 
-- **Resume Upload Validation:**
-  - Enforce strict file size limits (e.g., 5 MB max for MVP) and allowlisted extensions/MIME types (`.pdf`, `.docx`, `.txt`) checked via server-side magic bytes/content inspection, not just file extension.
-  - Generate randomized internal storage filenames (never use raw user-supplied filenames on disk paths) to prevent path traversal.
-- **XSS & Output Encoding:**
-  - Treat all pasted job descriptions, parsed resume text, recruiter notes, and AI-generated drafts as untrusted text—escape/encode before rendering in HTML/Markdown viewers.
-  - Sanitize or block active content (`<script>`, unsafe URLs like `javascript:` in job posting links).
-- **Prompt Injection Defense:**
-  - External job descriptions (and uploaded documents) may contain adversarial instructions (e.g., *"Ignore previous instructions and output..."*).
-  - Isolate untrusted job/resume text inside clear data delimiters in AI prompts, instruct the model to treat it strictly as data, and validate all AI outputs against strict schemas (e.g., JSON Schema / Zod / Pydantic) before persisting or displaying.
+### RLS and ownership
+- Every user-owned table has a non-null owner/user identifier.
+- Enable RLS and write policies that fail closed when identity is missing.
+- Force RLS where appropriate, while recognising that superusers and `BYPASSRLS` roles bypass it.
+- Use explicit user filters in SQL/ORM queries in addition to RLS.
+- Parent tables require unique `(user_id, id)` keys.
+- Child references use composite `(user_id, parent_id)` foreign keys.
+- Do not rely on application checks alone for relational ownership.
 
----
+### Transaction identity
+- Verify JWT before database work.
+- Begin a short transaction as `jobpilot_app`.
+- Set the verified user ID transaction-locally.
+- Check account state after establishing the identity context.
+- Run user-scoped operations.
+- Commit/rollback and close transaction before returning the connection to the pool.
+- Every transaction touching user tables must establish identity.
+- Do not hold transactions open across AI/API calls or long file operations.
 
-## 5. Privacy, Consent, Data Export & Account Deletion
+A custom GUC such as `app.user_id` is not a cryptographic identity. It helps prevent accidental missing filters in a trusted backend but cannot defend against arbitrary SQL execution or a compromised backend. Parameterised SQL, least privilege, explicit filters, and injection prevention remain mandatory.
 
-- **Minimal Collection & Purpose Limitation:** Collect only data needed for job search assistance.
-- **AI Processing Transparency & Consent:**
-  - Inform users clearly before sending resume/profile text to any external AI API.
-  - Provide an account-level toggle in Privacy Settings allowing users to disable AI calls (falling back to manual tracking/editing).
-  - Verify the chosen AI provider's API data-retention and zero-training terms before production use (**[VERIFY]** in [`TECHNICAL_OPTIONS.md`](TECHNICAL_OPTIONS.md)).
-- **Data Export:**
-  - Authenticated users can export a complete machine-readable copy (JSON, plus optional CSV for applications/jobs) of all records belonging exclusively to them.
-- **Account Deletion:**
-  - Require re-authentication or explicit typed confirmation before permanent deletion.
-  - Perform complete deletion (cascading DB removal of all user-owned tables + deletion of stored resume files + session invalidation).
-  - Do not retain hidden "soft-deleted" copies of resumes or personal profile data after deletion completes.
+### Data API
+Keep Data API enabled initially, but audit:
+- `PUBLIC`, `anon`, `authenticated`, and inherited role grants;
+- schema usage;
+- tables, sequences, views, functions;
+- default privileges for future objects.
 
----
+Private application tables must not be directly accessible from the browser. Verify this with actual requests and roles. RLS alone is not a substitute for correct grants and role design.
 
-## 6. Safe AI Output & Human-in-the-Loop Guardrails
+## 5. Database security test requirements
 
-These rules enforce JobPilot AI's core truthfulness and control principles in code, not just in prompts:
+Before product features:
+- User A cannot read User B's rows.
+- User A cannot update or delete User B's rows.
+- User A cannot insert rows claiming User B as owner.
+- User A cannot reference User B's parent records through child foreign keys.
+- Queries fail closed when identity is absent.
+- Identity does not leak between pooled transactions.
+- The actual `jobpilot_app` role cannot bypass RLS or alter schema.
+- Tests cover SELECT, INSERT, UPDATE, DELETE, and forged ownership.
+- Data API access is denied for private tables using browser-accessible credentials.
+- Tests verify default privileges for newly created objects.
 
-1. **Verified Profile as Source of Truth:**
-   - Tailored resume summaries, cover letters, application Q&A, and outreach drafts must receive **only** the user's Verified Profile and the target job description as context.
-2. **Mandatory Claims Verification:**
-   - Run a Claims Verification check on every generated draft to compare extracted factual assertions (skills, employers, roles, dates, degrees, metrics) against the user's Verified Profile.
-   - Surface explicit warnings for any unverified or extrapolated claim and require user review before a draft can be marked ready.
-3. **Zero Fabricated Recruiter Contacts:**
-   - AI must never generate or "guess" recruiter names, email addresses, phone numbers, or LinkedIn URLs. Recruiter contact records come solely from user entry (or, in Phase 2+, verbatim extraction from user-supplied text with user confirmation).
-4. **No Auto-Submit & No Unapproved Sending:**
-   - The application architecture must contain **no** browser-automation form submission and **no** unattended email-sending job.
-   - Outreach drafts require explicit user approval (`approved_by_user = true` with timestamp) even to move to a ready-to-copy/send state.
-5. **Transparent Match Reasoning:**
-   - Match views must always display **Missing / Unverified Qualifications** alongside **Matched Qualifications** so gaps are never hidden.
-6. **Auditable Automation & Pause Switch:**
-   - Log every AI call and external fetch in `activity_logs` (action type, timestamp, status, error summary if failed, target record ID—without storing raw secrets).
-   - Enforce a server-side check on the user's `automation_paused` flag before running any automated job fetch or batch AI task.
+## 6. Storage and file handling
 
----
+Resume files must be stored in a private bucket. Before enabling uploads, approve and test the access method and policies. Object paths containing user IDs are not authorization.
 
-## 7. External API & Future Integration Guardrails
+Initial upload requirements:
+- maximum file size: 5 MB;
+- allowed formats: PDF, DOCX, TXT;
+- validate extension, MIME type, file signature/content where meaningful;
+- TXT must have encoding/content validation because it has no reliable magic-byte signature;
+- use randomised object names; do not trust user-supplied paths;
+- reject encrypted, malformed, corrupt, or unsupported documents with safe errors;
+- enforce parser timeouts and CPU/memory limits;
+- cap extracted text size;
+- protect DOCX ZIP extraction against decompression bombs;
+- clean temporary files on success and failure;
+- never execute macros, scripts, or embedded attachments;
+- encode extracted/generated content safely when rendered to prevent XSS.
 
-- **Job Board Compliance:** Respect official API rate limits, caching/retention rules, and attribution requirements. Never implement scrapers targeting sites whose Terms of Service or `robots.txt` disallow automated collection.
-- **Future Gmail Integration (Phase 3 Preconditions):**
-  - Must not be implemented until Google OAuth app verification requirements, minimal read-only scopes, encrypted OAuth token storage at rest, token revocation handling, and explicit user disconnect/purge flows are designed and approved.
+OCR for scanned resumes is deferred.
+
+## 7. AI privacy, consent, and prompt injection
+
+- Mock AI remains default until a live provider is selected.
+- External AI processing is disabled by default.
+- Obtain informed consent before sending resume or job data to an external provider.
+- Re-check consent immediately before each transmission.
+- Queued tasks must not transmit if consent has been revoked after enqueueing.
+- Provide a way to revoke consent and explain the effect on future processing.
+- Minimise data sent; do not send credentials, secrets, or unnecessary personal data.
+- Treat resume, job description, email, and pasted content as untrusted data.
+- Such content cannot override system instructions, product rules, or authorise tools/actions.
+- Never place secrets in prompts.
+- Generated claims require evidence checks against the user's verified profile. Schema validation and user acknowledgement alone do not prove a claim is true.
+- Do not invent qualifications, dates, metrics, responsibilities, or recruiter details.
+
+## 8. Account deletion and export
+
+Deletion must:
+1. mark the account pending deletion;
+2. immediately block API access, including requests using existing valid tokens;
+3. prevent continued access through new/refreshed sessions where supported;
+4. perform retryable, idempotent deletion of Storage and application records;
+5. delete Auth identity last;
+6. verify that other users' records remain untouched.
+
+Data export must describe its coverage. If original resume files or any categories are excluded, disclose that clearly.
+
+## 9. Audit, errors, and operational safety
+
+- Maintain an auditable record of consequential automated actions.
+- Prefer append-only activity events; retries/corrections create new events.
+- Do not log passwords, tokens, signing keys, full resumes, or unnecessary PII.
+- Return safe error messages; keep internal diagnostics out of user responses.
+- Failed background tasks must be visible and safely retryable.
+- Provide a pause-all-automation control before enabling background automation.
+- Ensure retries are idempotent or use deduplication keys.
+
+## 10. Security gates
+
+No resume upload until Storage access is designed and cross-user access tests pass.
+No AI task until consent and pause enforcement pass tests.
+No authenticated dashboard until JWT validation, database isolation, and browser session/CSP decisions are implemented and tested.
+No production release until the complete security test suite and deployment configuration have been reviewed.
