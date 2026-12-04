@@ -5,10 +5,11 @@ A multi-user, AI-assisted job-search and application workspace. JobPilot AI help
 > **Project status — 3 December 2026**
 > - Milestone 1: application skeleton implemented, tested, committed, and pushed to the private GitHub repository.
 > - Supabase project created.
-> - No application database tables or SQL migrations have been created.
-> - Supabase Auth is not yet integrated into the application.
+> - Migration 0001 (security roles and private schema) applied to the hosted Supabase project and verified on 3 December 2026.
+> - No application database tables, RLS policies, or runtime database credentials have been created.
+> - Supabase Auth is not yet integrated into the application, and JWT validation is not implemented.
 > - No resume upload, job-matching, AI, application-tracking, or email features are implemented.
-> - Database isolation and authentication security are design work, not completed controls.
+> - User-data isolation and authentication security are not yet implemented. Only the role and private-schema foundation is in place.
 
 ## Product principles
 
@@ -35,7 +36,7 @@ A multi-user, AI-assisted job-search and application workspace. JobPilot AI help
 | Repository | Private GitHub repository |
 | Architecture | Modular monolith in a monorepo; separate frontend and backend runtimes |
 
-See `DECISIONS.md` for the authoritative decision register. If another document conflicts with it, resolve the conflict rather than silently choosing one.
+See `docs/DECISIONS.md` for the authoritative decision register. If another document conflicts with it, resolve the conflict rather than silently choosing one.
 
 ## Repository layout
 
@@ -63,6 +64,21 @@ The current repository contains the frontend and backend skeletons, documentatio
 - Landing/skeleton page.
 - Reads `NEXT_PUBLIC_API_BASE_URL`.
 - Calls the backend health endpoint and displays connection status.
+
+### Database security foundation
+- Migration 0001: `supabase/migrations/20261203191500_security_roles_and_private_schema.sql`.
+- Applied to the hosted `jobpilot-ai` project (ref `zrgphwixyetahmvmacem`) on 3 December 2026. Local and remote migration histories match.
+- Before deployment, the exact migration and its full rollback were tested on disposable PostgreSQL 17.12.
+- Verified on the hosted project:
+  - Restricted NOLOGIN roles `jobpilot_owner` and `jobpilot_app` exist with all restricted attributes.
+  - The private `jobpilot` schema is owned by `jobpilot_owner`.
+  - `jobpilot_app` has schema USAGE but not CREATE.
+  - `anon`, `authenticated`, and `service_role` have no schema USAGE.
+  - Future functions created by `jobpilot_owner` grant no EXECUTE to PUBLIC.
+- Data API: the pre-migration audit found the exposed schemas were `graphql_public` and `public`. The `jobpilot` schema did not yet exist at that time. Verification with actual publishable-key requests after the migration is pending.
+- Not yet implemented: application tables, RLS policies, identity helper, runtime database credentials, JWT validation, and user-data isolation.
+
+See `docs/SECURITY_FOUNDATION_MIGRATION_PLAN.md` for the verification record and remaining stages, and `docs/DECISIONS.md` for the approved role design.
 
 ### Verified checks
 - Backend pytest: one test passed at the Milestone 1 checkpoint.
@@ -110,16 +126,18 @@ The intended browser-to-backend API pattern is:
 Browser -- Authorization: Bearer <Supabase access token> --> FastAPI
 ```
 
-FastAPI must validate the token before trusting its identity claims. The database security foundation is not implemented yet. Do not connect FastAPI using the PostgreSQL `postgres` role for normal user requests.
+FastAPI must validate the token before trusting its identity claims. The database security foundation is only partly implemented. Migration 0001 created the restricted roles and the private schema, but neither role can log in yet, and no application tables or RLS policies exist. Do not connect FastAPI using the PostgreSQL `postgres` role for normal user requests.
 
 ## Current next milestone
 
-The next work is a read-only inspection and approved design of the Supabase security foundation:
+**Next action:** Resolve U-09, then prepare the Stage 3 identity-helper design for review. See `docs/SECURITY_FOUNDATION_MIGRATION_PLAN.md` for the full stage sequence. No further database changes should occur before explicit approval.
+
+The remaining Supabase security foundation work is:
 1. Inspect project JWT signing configuration without rotating keys.
 2. Inspect available PostgreSQL connection modes and networking requirements.
 3. Audit Data API exposure, schema access, grants, and default privileges.
-4. Finalise the restricted application database role and transaction identity design.
-5. Create reviewed SQL migrations and database-level isolation tests.
+4. Finalise the transaction identity design. The restricted roles were created by Migration 0001; runtime login credentials are not yet configured.
+5. Create further reviewed SQL migrations and database-level isolation tests. Migration 0001 (roles and private schema) is applied and verified; RLS and application-table migrations are pending.
 6. Implement and test JWT validation and authenticated API access.
 7. Implement frontend authentication and end-to-end isolation tests.
 
@@ -127,14 +145,14 @@ Do not implement resume uploads or other user-data features before the database 
 
 ## Documentation
 
-- `DECISIONS.md` — authoritative approved decisions, design directions, unresolved questions, and recommendations.
-- `PRODUCT_REQUIREMENTS.md` — product behaviour and trust requirements.
-- `MVP_SCOPE.md` — MVP boundaries and staged delivery.
-- `ARCHITECTURE.md` — system and security architecture.
-- `SECURITY_REQUIREMENTS.md` — security requirements and verification criteria.
-- `IMPLEMENTATION_PLAN.md` — execution sequence and gates.
-- `DEVELOPMENT_ROADMAP.md` — staged product roadmap.
-- `TECHNICAL_OPTIONS.md` — historical technology research and current resolution map.
+- `docs/DECISIONS.md` — authoritative approved decisions, design directions, unresolved questions, and recommendations.
+- `docs/PRODUCT_REQUIREMENTS.md` — product behaviour and trust requirements.
+- `docs/MVP_SCOPE.md` — MVP boundaries and staged delivery.
+- `docs/ARCHITECTURE.md` — system and security architecture.
+- `docs/SECURITY_REQUIREMENTS.md` — security requirements and verification criteria.
+- `docs/IMPLEMENTATION_PLAN.md` — execution sequence and gates.
+- `docs/DEVELOPMENT_ROADMAP.md` — staged product roadmap.
+- `docs/TECHNICAL_OPTIONS.md` — historical technology research and current resolution map.
 
 ## Non-goals for the MVP
 

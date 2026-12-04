@@ -1,8 +1,8 @@
 # JobPilot AI — Security Foundation Migration Plan
 
-**Version:** 1.1
+**Version:** 1.2
 **Date:** 3 December 2026
-**Status:** Proposed — awaiting owner approval
+**Status:** In progress — Migration 0001 applied and verified on the hosted project; all later stages pending
 **Prerequisite:** Security Foundation Specification v1.1
 
 ## 1. Objective
@@ -48,9 +48,11 @@ Approved runtime role:
 
 `jobpilot_app`
 
-Recommended but not yet approved:
+Approved schema owner role:
 
-`jobpilot_owner` NOLOGIN.
+`jobpilot_owner` NOLOGIN — created by Migration 0001.
+
+The migration executor remains separate from both roles (see `DECISIONS.md`, DA-14).
 
 Before execution, demonstrate that the runtime role cannot:
 
@@ -61,6 +63,23 @@ Before execution, demonstrate that the runtime role cannot:
 - Access unnecessary platform-managed objects.
 
 Acceptance: a reviewed role design and executable SQL draft.
+
+**Status — 3 December 2026: role foundation applied and verified (Migration 0001).**
+
+Verified on the hosted project:
+
+- `jobpilot_owner` and `jobpilot_app` exist.
+- Both roles are NOLOGIN, NOINHERIT, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION and NOBYPASSRLS.
+- `jobpilot_app` is not a member of `jobpilot_owner`.
+- `anon`, `authenticated` and `service_role` are not members of either JobPilot role.
+
+Still pending:
+
+- Behavioural proof against RLS-protected tables that the runtime role cannot bypass RLS or read other users' rows (Stage 4).
+- Proof that the runtime role cannot access unnecessary platform-managed objects (Stage 9).
+- Runtime login credentials. Neither role can log in; no password or login path has been configured.
+
+The `postgres` administrative boundary documented in the migration header still applies: `postgres` retains ADMIN membership in both roles, and `jobpilot_owner` is not isolated from the trusted Supabase database administrator.
 
 ## 4. Stage 2 — Create the private schema
 
@@ -84,6 +103,24 @@ Acceptance:
 - Correct schema permissions.
 - No unintended Data API access.
 - Future objects receive intended grants.
+
+**Status — 3 December 2026: private schema applied and verified (Migration 0001).**
+
+Verified on the hosted project:
+
+- Schema `jobpilot` exists and is owned by `jobpilot_owner`.
+- PUBLIC has no USAGE or CREATE on the schema.
+- `anon`, `authenticated` and `service_role` have no schema USAGE.
+- `jobpilot_app` has USAGE but not CREATE.
+- Default privileges for future functions and procedures created by `jobpilot_owner` grant no EXECUTE to PUBLIC.
+
+Still pending:
+
+- Default privileges for future tables and sequences. None have been configured; they will be defined with the first table migration.
+- Proof that future objects receive the intended grants. This cannot be shown until objects exist (Stages 4 and 9).
+- Post-migration verification with actual publishable-key requests that the Data API cannot reach `jobpilot` (Stage 9).
+
+Data API exposure: the earlier pre-migration audit found that the Data API exposed schemas were `graphql_public` and `public`. The `jobpilot` schema did not yet exist at that time. Migration 0001 does not change Data API settings. Stage 9 must still verify access with actual post-migration publishable-key requests.
 
 ## 5. Stage 3 — Implement identity helper
 
@@ -309,6 +346,29 @@ Storage policies should be handled separately after U-10 is resolved.
 
 Do not create all migrations in advance. Each should be reviewed in sequence.
 
+The first two provisional entries (`0001_security_roles.sql` and `0002_private_schema.sql`) were combined into a single migration, recorded in Section 15.1. The remaining filenames are still provisional. Their numbering and names must be reconciled with the Supabase CLI timestamp format used by Migration 0001.
+
+### 15.1 Applied migrations
+
+| Migration | File | Applied | Project | Verification |
+|---|---|---|---|---|
+| 0001 — Security roles and private schema | `supabase/migrations/20261203191500_security_roles_and_private_schema.sql` | 3 December 2026, hosted production | `jobpilot-ai` (ref `zrgphwixyetahmvmacem`) | Applied and verified |
+
+Migration 0001 verification record:
+
+- **Pre-deployment test:** the exact migration and the full rollback in Section 16.1 were tested successfully on disposable PostgreSQL 17.12 before production deployment.
+- **Migration history:** local and remote migration histories match.
+- **Roles:** `jobpilot_owner` and `jobpilot_app` exist with all restricted attributes verified (NOLOGIN, NOINHERIT, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS).
+- **Schema ownership:** the private `jobpilot` schema is owned by `jobpilot_owner`.
+- **Runtime schema access:** `jobpilot_app` has USAGE but not CREATE.
+- **API roles:** `anon`, `authenticated` and `service_role` have no schema USAGE.
+- **Data API exposure (pre-migration audit):** exposed schemas were `graphql_public` and `public`. The `jobpilot` schema did not yet exist at that time. Post-migration publishable-key request verification is pending (Stage 9).
+- **Default function privileges:** verified for `jobpilot_owner`, with no PUBLIC EXECUTE grant on future functions or procedures.
+
+Migration 0001 deliberately did not create application tables, table-level grants, RLS policies, database passwords or runtime login.
+
+The applied migration file is left exactly as deployed. Its header comment still reads `REVIEW DRAFT - NOT APPROVED FOR EXECUTION`, which was its text at deployment. This section, not the file header, is the record of deployment status. Any further change requires a new migration.
+
 ## 16. Rollback and recovery
 
 Before every migration:
@@ -334,6 +394,8 @@ Never blindly rerun failed SQL.
 **Purpose:** Restore the database to its pre-Migration-0001 state if the migration must be reversed.
 
 **Important:** This procedure is intended for a controlled rollback in a disposable or explicitly approved environment. It must not be executed against hosted Supabase without separate approval.
+
+**Test status:** This full rollback was tested successfully on disposable PostgreSQL 17.12 before Migration 0001 was deployed. It has not been executed against the hosted project, and the separate approval requirement above still applies. Migration 0001 is now applied in production, so recheck every precondition below against the live database before any rollback.
 
 **Preconditions:**
 - Confirm Migration 0001 is the only migration that created or modified the affected objects.
@@ -431,6 +493,31 @@ Security Foundation is complete only when:
 - AI consent controls are tested before external AI integration.
 - All required security tests pass.
 
+### 17.1 Current status — 3 December 2026
+
+Completed (Migration 0001, applied and verified on the hosted project):
+
+- Restricted `jobpilot_owner` and `jobpilot_app` roles created with verified attributes.
+- Private `jobpilot` schema created, owned by `jobpilot_owner`.
+- Schema access restricted: no PUBLIC or API-role USAGE; runtime USAGE without CREATE.
+- Default function privileges for `jobpilot_owner` exclude PUBLIC EXECUTE.
+
+Not yet implemented:
+
+- Application tables, and table and sequence grants or default privileges.
+- Identity helper and transaction-local identity (Stage 3; depends on U-09).
+- RLS policies and the database isolation proof (Stage 4).
+- Composite ownership constraints (Stage 5).
+- Runtime database credentials and login, and FastAPI database integration (Stage 6).
+- JWT validation (Stage 7).
+- Account initialization and deletion protection (Stage 8).
+- Full Data API verification, including post-migration publishable-key requests (Stage 9). The pre-migration audit found the exposed schemas were `graphql_public` and `public`. The `jobpilot` schema did not yet exist at that time.
+- Frontend authentication security (Stage 10).
+- Private Storage authorization (Stage 11).
+- AI consent controls (Stage 12).
+
+The completion criteria above are therefore **not** met. User-data isolation is not yet implemented, and no production user-data feature may be built until its security gates pass.
+
 ## 18. Decision dependencies
 
 | Decision | Dependency |
@@ -445,6 +532,15 @@ Security Foundation is complete only when:
 | U-12 Local versus remote development | Before local environment setup |
 | R-01 Security automation | Recommended for CI verification |
 
-**Project status:** Milestone 1 is complete. Security Foundation implementation has not started.
+**Project status:** Milestone 1 is complete. Security Foundation implementation has started. Migration 0001 (security roles and private schema) was applied to the hosted project on 3 December 2026 and verified. All later stages are pending; see Section 17.1.
 
-**Next action:** Approve the design, resolve the migration execution strategy, and prepare the first SQL migration for independent review. No database changes should occur before explicit approval.
+**Next action:** Stage 3 proceeds in this order:
+
+1. Resolve U-09.
+2. Prepare the Stage 3 transaction identity-helper design for review.
+3. Review the design and obtain approval for it.
+4. Only after the design is approved, prepare the SQL migration.
+5. Test the migration and its rollback on disposable PostgreSQL 17.
+6. Obtain separate approval before applying anything to hosted Supabase.
+
+No SQL migration is to be prepared before step 4, and no further database changes should occur before explicit approval.
