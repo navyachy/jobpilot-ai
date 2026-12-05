@@ -1,9 +1,13 @@
 """Account initialisation and account-state checks."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import Connection, text
+
+from app.db.session import user_transaction
 
 
 def require_active_account(conn: Connection, user_id: UUID) -> None:
@@ -41,3 +45,11 @@ def initialize_user(conn: Connection, user_id: UUID) -> None:
              "ON CONFLICT (user_id) DO NOTHING"),
         params,
     )
+
+
+@contextmanager
+def active_user_transaction(user_id: UUID) -> Iterator[Connection]:
+    """User-scoped transaction that first confirms the account is active."""
+    with user_transaction(user_id) as conn:
+        require_active_account(conn, user_id)
+        yield conn
