@@ -20,18 +20,17 @@ No authentication, database schema, RLS, or product features are included in thi
 
 ## Security Foundation — Authentication and Multi-User Isolation
 
-**Status: Pending**
+**Status: In progress**
 
-Sequence:
-1. Read-only Supabase inspection.
-2. Owner-approved JWT, DB role, RLS, Data API, session, and Storage design.
-3. SQL migrations and restricted runtime role.
-4. Database-level isolation and privilege tests.
-5. FastAPI JWT validation and transaction identity.
-6. Frontend Auth flows and session/CSP implementation.
-7. End-to-end tests with multiple users.
+Done (verified 5 December 2026):
+- Migration 0002: first-slice tables, forced RLS, composite ownership keys, least-privilege grants, runtime login.
+- 11 automated database isolation tests passing as `jobpilot_app` via the session pooler with verified TLS.
+- JWT signing inspected: ES256 via JWKS (no secret needed in the backend).
 
-Account-state checks must run on every protected request. Pending deletion blocks existing sessions/tokens as well as new access. User initialization should be idempotent and backend-driven unless a different design is explicitly approved.
+Remaining:
+1. FastAPI JWT verification, account-state check on every protected request, idempotent user initialisation.
+2. Frontend sign-up, login and password reset with `@supabase/ssr`, plus security headers.
+3. End-to-end test with two real users.
 
 ## Product Milestone — First Usable Job Search Workspace
 
