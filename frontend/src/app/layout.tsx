@@ -1,25 +1,25 @@
 import type { Metadata } from "next";
+import { Archivo } from "next/font/google";
 import type { ReactNode } from "react";
 
+import "./globals.css";
+
+const archivo = Archivo({
+  subsets: ["latin"],
+  axes: ["wdth"],
+  display: "swap",
+  variable: "--font-archivo",
+});
+
 export const metadata: Metadata = {
-  title: "JobPilot AI",
-  description: "Multi-user, AI-assisted job search and application workspace",
+  title: "JobPilot",
+  description: "A private workspace for planning and tracking your job search.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body
-        style={{
-          margin: 0,
-          fontFamily:
-            "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-          backgroundColor: "#f8fafc",
-          color: "#0f172a",
-        }}
-      >
-        {children}
-      </body>
+    <html lang="en" className={archivo.variable}>
+      <body>{children}</body>
     </html>
   );
 }

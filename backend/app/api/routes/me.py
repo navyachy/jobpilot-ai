@@ -9,6 +9,7 @@ from sqlalchemy import Connection, text
 from app.core.auth import get_current_user_id
 from app.db.session import user_transaction
 from app.modules.accounts import initialize_user, require_active_account
+from app.modules.dashboard import load_summary
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
@@ -18,6 +19,11 @@ class MeResponse(BaseModel):
     account_state: str
     full_name: str | None
     timezone: str
+
+
+class SummaryResponse(BaseModel):
+    jobs: dict[str, int]
+    applications: dict[str, int]
 
 
 def _load_me(conn: Connection, user_id: UUID) -> MeResponse:
@@ -47,3 +53,11 @@ def get_me(user_id: UUID = Depends(get_current_user_id)) -> MeResponse:
     with user_transaction(user_id) as conn:
         require_active_account(conn, user_id)
         return _load_me(conn, user_id)
+
+
+@router.get("/summary", response_model=SummaryResponse)
+def get_summary(user_id: UUID = Depends(get_current_user_id)) -> SummaryResponse:
+    """Counts of the user's jobs and applications for the dashboard."""
+    with user_transaction(user_id) as conn:
+        require_active_account(conn, user_id)
+        return SummaryResponse(**load_summary(conn, user_id))

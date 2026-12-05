@@ -1,94 +1,62 @@
-"use client";
+import Link from "next/link";
 
-import { useEffect, useState } from "react";
-import { API_BASE_URL } from "@/lib/config";
-
-type HealthState =
-  | { status: "loading" }
-  | { status: "connected"; service: string; environment: string }
-  | { status: "error"; message: string };
+import RouteChart from "@/components/RouteChart";
 
 export default function HomePage() {
-  const [health, setHealth] = useState<HealthState>({ status: "loading" });
-
-  useEffect(() => {
-    let active = true;
-
-    async function checkBackendHealth() {
-      try {
-        const response = await fetch(`${API_BASE_URL}/health`, {
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const data = (await response.json()) as {
-          status?: string;
-          service?: string;
-          environment?: string;
-        };
-        if (active && data.status === "ok") {
-          setHealth({
-            status: "connected",
-            service: data.service ?? "backend",
-            environment: data.environment ?? "unknown",
-          });
-        } else if (active) {
-          setHealth({ status: "error", message: "Unexpected health payload" });
-        }
-      } catch (err) {
-        if (active) {
-          setHealth({
-            status: "error",
-            message: err instanceof Error ? err.message : "Connection failed",
-          });
-        }
-      }
-    }
-
-    void checkBackendHealth();
-    return () => {
-      active = false;
-    };
-  }, []);
-
   return (
-    <main
-      style={{
-        maxWidth: "720px",
-        margin: "4rem auto",
-        padding: "2rem",
-        backgroundColor: "#ffffff",
-        borderRadius: "12px",
-        border: "1px solid #e2e8f0",
-      }}
-    >
-      <h1 style={{ marginTop: 0 }}>JobPilot AI</h1>
-      <p style={{ color: "#475569", lineHeight: 1.6 }}>
-        Minimal Next.js + FastAPI application skeleton.
-      </p>
+    <div className="shell">
+      <header className="topbar">
+        <Link href="/" className="wordmark">
+          <span className="wordmark-mark" aria-hidden="true" />
+          JobPilot
+        </Link>
+        <Link href="/login" className="btn btn-quiet">
+          Sign in
+        </Link>
+      </header>
 
-      <section
-        style={{
-          marginTop: "1.5rem",
-          padding: "1rem",
-          borderRadius: "8px",
-          backgroundColor: "#f1f5f9",
-        }}
-      >
-        <p style={{ margin: "0 0 0.5rem 0" }}>
-          <strong>Configured Backend API URL:</strong>{" "}
-          <code>{API_BASE_URL}</code>
-        </p>
-        <p style={{ margin: 0 }}>
-          <strong>Backend Health:</strong>{" "}
-          {health.status === "loading" && "Checking..."}
-          {health.status === "connected" &&
-            `Connected (${health.service}, ${health.environment})`}
-          {health.status === "error" &&
-            `Unavailable (${health.message})`}
-        </p>
-      </section>
-    </main>
+      <main>
+        <section className="hero">
+          <h1 className="display hero-title">Plot your job search.</h1>
+          <p className="lede">
+            Keep every role you find in one place, check each one against what you actually
+            want, and always know your next move.
+          </p>
+          <div className="actions">
+            <Link href="/login?mode=signup" className="btn">
+              Create your account
+            </Link>
+            <Link href="/login" className="btn btn-quiet">
+              Sign in
+            </Link>
+          </div>
+        </section>
+
+        <RouteChart />
+
+        <section className="promises">
+          <div className="panel">
+            <h2 className="display">What JobPilot does</h2>
+            <ul>
+              <li>Keeps every job you are considering in one place, with its source and full description.</li>
+              <li>Checks each role against your hard requirements first: location, salary floor and exclusions.</li>
+              <li>Tracks every application, the resume version you sent, and when to follow up.</li>
+              <li>Keeps your search private to your account.</li>
+            </ul>
+          </div>
+          <div className="panel panel-never">
+            <h2 className="display">What it will never do</h2>
+            <ul>
+              <li>Submit an application or send a message without you.</li>
+              <li>Invent a qualification, contact, listing or result.</li>
+              <li>Promise interviews or offers.</li>
+              <li>Show your data to another user.</li>
+            </ul>
+          </div>
+        </section>
+      </main>
+
+      <footer className="site-footer">JobPilot is in private development.</footer>
+    </div>
   );
 }
