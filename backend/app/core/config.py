@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # Path to Supabase's CA certificate, relative to the backend folder.
     db_ssl_root_cert: str | None = None
 
+    # Supabase Auth token verification (decision A-19).
+    supabase_url: str | None = None
+    supabase_jwt_issuer: str | None = None
+    supabase_jwt_audience: str = "authenticated"
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
