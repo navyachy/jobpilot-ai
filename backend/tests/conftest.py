@@ -2,6 +2,7 @@
 
 `api` is a test client whose database work all runs inside one transaction
 that is rolled back after each test, so tests leave nothing behind.
+The mock AI is always used, so tests never call a real AI service.
 """
 
 import time
@@ -13,7 +14,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
+from app.ai.provider import MockProvider
 from app.api.routes import me as me_routes
+from app.api.routes import resumes as resume_routes
 from app.core import auth
 from app.core.config import get_settings
 from app.db.session import get_engine, set_identity
@@ -57,6 +60,7 @@ def api(monkeypatch):
     if not (settings.database_configured and settings.supabase_jwt_issuer):
         pytest.skip("Database or auth settings missing in backend/.env")
     monkeypatch.setattr(auth, "get_jwks_client", lambda: _FakeJWKSClient())
+    monkeypatch.setattr(resume_routes, "get_ai_provider", lambda: MockProvider())
 
     with get_engine().connect() as conn:
         outer = conn.begin()

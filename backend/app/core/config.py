@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str = "authenticated"
+
+    # AI provider: "mock" (default, offline) or "gemini".
+    ai_provider: str = "mock"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-3.5-flash-lite"
+    # Comma-separated models to try when the main one is busy.
+    gemini_fallback_models: str = "gemini-3.1-flash-lite"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

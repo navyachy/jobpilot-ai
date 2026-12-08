@@ -35,7 +35,7 @@
 | A-09 | Browser-to-FastAPI requests use `Authorization: Bearer <Supabase access token>`. |
 | A-10 | FastAPI validates the Supabase JWT signature and required claims before trusting identity. |
 | A-11 | Mock AI is the initial/default provider. No live provider selected. |
-| A-12 | MVP job discovery is manual entry only. |
+| A-12 | **Job discovery (changed 7 Dec 2026):** automatic discovery from licensed APIs only (Adzuna, Jooble, and public company career-board APIs such as Greenhouse, Lever and Ashby), plus manual entry. No scraping of LinkedIn, Naukri, Indeed or any other site. |
 | A-13 | The MVP supports multiple users with strict user-data separation. |
 | A-14 | Resume files use private Supabase Storage; access mechanism unresolved (U-10). |
 | A-15 | **Identity mechanism (resolves U-09):** after JWT verification, FastAPI calls `set_config('app.user_id', <verified sub>, true)` at the start of every user-data transaction (`user_transaction()` in `backend/app/db/session.py`). RLS policies compare `user_id` with `jobpilot.current_user_id()`, which returns NULL when unset, so access fails closed. **The Stage 3 HMAC identity helper is closed and will not be built**: it defended against a compromised backend, which §5 explicitly accepts as out of scope for this layer. Tasks T-1, T-3 and Test 33C are closed. |
@@ -44,6 +44,11 @@
 | A-18 | **Environments (resolves U-12):** no Docker or local Supabase. `jobpilot-ai` is the development database until launch; a separate production project is created at launch. Destructive changes always require owner confirmation. |
 | A-19 | **JWT verification (resolves U-02, U-03):** the project uses asymmetric **ES256** signing keys. FastAPI verifies tokens against the project JWKS (`/auth/v1/.well-known/jwks.json`) with an algorithm allowlist of `ES256` only, and checks `iss`, `aud = authenticated`, `exp`, `sub`, and `role = authenticated`. No JWT secret is stored in the backend. No key migration is needed. |
 | A-20 | **Process:** only `DECISIONS.md`, `README.md` and `DEVELOPMENT_ROADMAP.md` are maintained. Other documents in `/docs` are historical reference. Security properties are verified by automated tests rather than manual inspection rounds or evidence packs. Milestones use descriptive names, not numbers (resolves U-13). |
+| A-21 | **Hidden-job features:** a target company watchlist (career boards checked daily) and referral/outreach drafts. The user always sends messages; email addresses are never guessed. |
+| A-22 | **₹0 beta stack for 3–4 testers:** Supabase free, Vercel free, Render free (sleeps when idle), Gemini free tier. Move to a paid AI tier before public launch. |
+| A-23 | **AI provider for the beta (resolves U-07):** Gemini behind one adapter (`backend/app/ai/provider.py`); main model `gemini-3.5-flash-lite`, fallback `gemini-3.1-flash-lite`, automatic retries when busy. The mock provider is the default and is always used in tests. Only redacted text (no name, email, phone or links) is sent. Suggestions are checked against the resume and unsupported facts removed. |
+| A-24 | **Resumes stored as text only (resolves U-10):** uploaded files are read in memory and discarded; up to 3 versions per user. The confirmed profile is one JSON document whose items carry IDs for evidence references (a deliberate exception to R-03). |
+| A-25 | **Product promise:** faster, stronger applications and earlier access to openings. Never guaranteed interviews or offers. |
 
 ## 4. Security design directions
 
@@ -73,9 +78,7 @@
 |---|---|
 | U-04 | Which narrowly scoped elevated operations (e.g. account deletion) require privileged credentials, and how are they isolated? |
 | U-06 | Email provider, Auth email templates and rate limits. |
-| U-07 | Which live AI provider passes quality, privacy, retention, pricing and commercial-use review? |
 | U-08 | Hosting providers and regions for frontend and backend (merged with former U-16). |
-| U-10 | How FastAPI accesses private resume Storage objects. |
 | U-11 | Exact deletion workflow for Storage, database data and Auth identity. |
 | U-14 | Database health checks and monitoring beyond `/health`. |
 | U-15 | Which permitted job-source integrations to prioritise in Phase 2. |
@@ -96,3 +99,14 @@
 ## 8. Change control
 
 When a decision changes: update this register first, then `README.md` and `DEVELOPMENT_ROADMAP.md` if affected. Do not claim a design is implemented until tests verify it.
+
+
+## 9. Launch checklist (must be done before public launch)
+
+- Turn Supabase **Confirm email** back on and configure a real email provider (U-06).
+- Add a strict Content Security Policy to the frontend (A-17).
+- Run PDF/DOCX parsing in a separate process with a hard time limit.
+- Enforce an upload size limit at the hosting layer.
+- Move to a paid AI tier so user content is not used to train models (A-22).
+- Plan the Next.js 16 upgrade (middleware is renamed).
+- Implement account deletion and data export (DA-11).
