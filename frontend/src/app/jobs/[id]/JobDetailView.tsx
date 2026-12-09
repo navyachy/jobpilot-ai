@@ -6,14 +6,145 @@ import { useRouter } from "next/navigation";
 
 import AppHeader from "@/components/AppHeader";
 import { ApiError, apiJson } from "@/lib/api";
-import { SOURCE_LABELS, formatSalary, timeAgo } from "@/lib/format";
-import type { JobDecision, JobDetail } from "@/lib/jobTypes";
+import { FIT_LABELS, SOURCE_LABELS, formatSalary, timeAgo } from "@/lib/format";
+import type { Assessment, JobDecision, JobDetail } from "@/lib/jobTypes";
+import { runMatching } from "@/lib/matching";
 
 const DECISION_MESSAGES: Record<JobDecision, string> = {
   saved: "Saved. You'll find it under Saved on the Jobs page.",
   rejected: "Marked as not for you.",
   undecided: "Moved back to To review.",
 };
+
+const GAP_KINDS: { key: "surface" | "learn" | "real"; title: string; hint: string }[] = [
+  {
+    key: "surface",
+    title: "Show it better",
+    hint: "You have related experience. Describe it in the job's terms, truthfully.",
+  },
+  { key: "learn", title: "Quick to learn", hint: "Skills you could pick up in a few weeks." },
+  { key: "real", title: "Real gaps", hint: "Things that take longer. Be honest about these if asked." },
+];
+
+function labels(evidence: { label: string }[]): string {
+  return evidence.map((e) => e.label).join(", ");
+}
+
+type FitPanelProps = {
+  assessment: Assessment | null;
+  checking: boolean;
+  onCheck: () => void;
+};
+
+function FitPanel({ assessment, checking, onCheck }: FitPanelProps) {
+  if (!assessment) {
+    return (
+      <section className="panel" aria-labelledby="fit-heading">
+        <h2 id="fit-heading" className="display">How well it fits</h2>
+        <p className="small">This job hasn&apos;t been checked yet.</p>
+        <button className="btn btn-small" type="button" disabled={checking} onClick={onCheck}>
+          {checking ? "Checking" : "Check fit now"}
+        </button>
+      </section>
+    );
+  }
+  const a = assessment;
+  const removed = a.removed_unsupported;
+  return (
+    <section className="panel" aria-labelledby="fit-heading">
+      <h2 id="fit-heading" className="display">How well it fits</h2>
+
+      {a.eligibility === "ineligible" && (
+        <div className="fit-requirements">
+          <p className="fit-label fit-label-ineligible">{"Doesn't meet your requirements"}</p>
+          <ul>
+            {a.eligibility_reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+          <p className="small">
+            If this should count, change your <Link href="/preferences">preferences</Link>.
+          </p>
+        </div>
+      )}
+
+      {a.eligibility_notes.length > 0 && (
+        <ul className="small">
+          {a.eligibility_notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+
+      {a.fit !== "not_assessed" ? (
+        <>
+          <div className="fit-head">
+            <span className={`fit-label fit-label-${a.fit}`}>{FIT_LABELS[a.fit]}</span>
+            <span className="fit-score">{a.fit_score}</span>
+          </div>
+          <div className="meter" role="img" aria-label={`Fit score ${a.fit_score ?? 0} out of 100`}>
+            <span style={{ width: `${a.fit_score ?? 0}%` }} />
+          </div>
+          {a.fit_summary && <p>{a.fit_summary}</p>}
+
+          {a.matched.length > 0 && (
+            <>
+              <h3 className="display section-label">What you already have</h3>
+              <ul className="evidence-list">
+                {a.matched.map((m) => (
+                  <li key={m.requirement}>
+                    <strong>{m.requirement}</strong>
+                    <span className="small"> Evidence: {labels(m.evidence)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {GAP_KINDS.map((kind) => {
+            const items = a.gaps.filter((g) => g.kind === kind.key);
+            if (items.length === 0) return null;
+            return (
+              <div key={kind.key}>
+                <h3 className="display section-label">{kind.title}</h3>
+                <p className="small">{kind.hint}</p>
+                <ul className="gap-list">
+                  {items.map((g) => (
+                    <li key={g.requirement}>
+                      <strong>{g.requirement}</strong>
+                      {g.advice ? `: ${g.advice}` : ""}
+                      {g.evidence.length > 0 && (
+                        <span className="small"> Based on: {labels(g.evidence)}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+
+          {removed > 0 && (
+            <p className="small">
+              {removed} AI claim{removed === 1 ? "" : "s"} without evidence from your profile{" "}
+              {removed === 1 ? "was" : "were"} left out.
+            </p>
+          )}
+        </>
+      ) : (
+        a.eligibility === "eligible" && (
+          <p className="small">
+            {a.ai_status === "failed"
+              ? "The AI was busy last time. "
+              : "Fit isn't assessed yet. "}
+            <button className="text-button" type="button" disabled={checking} onClick={onCheck}>
+              {checking ? "Checking" : "Check fit now"}
+            </button>
+          </p>
+        )
+      )}
+    </section>
+  );
+}
 
 export default function JobDetailView({ email, jobId }: { email: string; jobId: string }) {
   const router = useRouter();
@@ -22,6 +153,7 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const path = `/api/jobs/${encodeURIComponent(jobId)}`;
@@ -86,6 +218,27 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
     });
   };
 
+  async function checkFit() {
+    setChecking(true);
+    setMessage(null);
+    setErrorText(null);
+    try {
+      const { result } = await runMatching();
+      setJob(await apiJson<JobDetail>(path));
+      if (result.ai_state === "off") {
+        setMessage("Requirements checked. Turn on AI assistance on your Profile page to get a fit assessment.");
+      } else if (result.ai_state === "needs_profile") {
+        setMessage("Requirements checked. Save your profile to get a fit assessment.");
+      } else if (result.fit_failed > 0) {
+        setMessage("The AI is busy right now. Try again in a few minutes.");
+      }
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "Checking failed. Try again.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
   const salary = job ? formatSalary(job) : null;
 
   return (
@@ -146,20 +299,23 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
           )}
 
           <div className="detail-grid">
-            <section className="panel" aria-labelledby="description-heading">
-              <h2 id="description-heading" className="display">Description</h2>
-              {job.description_is_partial && (
-                <p className="small">
-                  This source shares only part of the description.{" "}
-                  {job.source_url && (
-                    <a href={job.source_url} target="_blank" rel="noopener noreferrer">
-                      Read the full listing
-                    </a>
-                  )}
-                </p>
-              )}
-              <div className="job-description">{job.description}</div>
-            </section>
+            <div className="stack-tight">
+              <FitPanel assessment={job.assessment} checking={checking} onCheck={checkFit} />
+              <section className="panel" aria-labelledby="description-heading">
+                <h2 id="description-heading" className="display">Description</h2>
+                {job.description_is_partial && (
+                  <p className="small">
+                    This source shares only part of the description.{" "}
+                    {job.source_url && (
+                      <a href={job.source_url} target="_blank" rel="noopener noreferrer">
+                        Read the full listing
+                      </a>
+                    )}
+                  </p>
+                )}
+                <div className="job-description">{job.description}</div>
+              </section>
+            </div>
 
             <aside className="stack-tight">
               <section className="panel" aria-labelledby="decision-heading">
@@ -219,13 +375,6 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
                   </a>
                 </section>
               )}
-
-              <section className="panel" aria-labelledby="fit-heading">
-                <h2 id="fit-heading" className="display">How well it fits</h2>
-                <p className="small">
-                  Matching this job against your profile and preferences is the next feature being built.
-                </p>
-              </section>
 
               {job.source_kind === "manual" && (
                 <button className="text-button danger" type="button" disabled={busy} onClick={remove}>

@@ -6,6 +6,7 @@ data, separate from the instructions, and are never treated as instructions.
 
 import json
 import logging
+import re
 import time
 from functools import lru_cache
 from typing import Protocol
@@ -53,6 +54,24 @@ class MockProvider:
                 "certifications": [],
                 "languages": [],
             }
+        if task == "job_fit":
+            skills = re.findall(r"^\[(S\d+)\] Skill: (.+)$", data, re.MULTILINE)
+            results = []
+            for ref, block in re.findall(r'<job ref="(\d+)">(.*?)</job>', data, re.DOTALL):
+                lowered_block = block.lower()
+                matched = [
+                    {"requirement": name, "evidence": [skill_ref]}
+                    for skill_ref, name in skills
+                    if name.lower() in lowered_block
+                ]
+                results.append({
+                    "job_ref": int(ref),
+                    "score": min(95, 45 + 15 * len(matched)),
+                    "summary": "Mock assessment based on matching skills.",
+                    "matched": matched,
+                    "gaps": [],
+                })
+            return {"results": results}
         raise AIUnavailable(f"The mock AI has no answer for task '{task}'.")
 
 

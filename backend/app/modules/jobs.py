@@ -17,6 +17,7 @@ SUMMARY_COLUMNS = (
     "salary_period, source_name, decision, duplicate_of_job_id, created_at, "
     "source_kind, posted_at, description_is_partial"
 )
+LIST_COLUMNS = ", ".join(f"j.{c.strip()}" for c in SUMMARY_COLUMNS.split(","))
 
 _COMPANY_SUFFIXES = {
     "inc", "llc", "ltd", "limited", "pvt", "private", "corp", "corporation", "co", "plc", "gmbh",
@@ -96,12 +97,16 @@ def create_job(conn: Connection, user_id: UUID, data: dict) -> dict:
 
 
 def list_jobs(conn: Connection, user_id: UUID, decision: str | None = None) -> list[dict]:
-    sql = f"SELECT {SUMMARY_COLUMNS} FROM jobpilot.jobs WHERE user_id = :u"
+    sql = (
+        f"SELECT {LIST_COLUMNS}, a.eligibility, a.fit, a.fit_score FROM jobpilot.jobs j "
+        "LEFT JOIN jobpilot.job_assessments a ON a.user_id = j.user_id AND a.job_id = j.id "
+        "WHERE j.user_id = :u"
+    )
     params: dict = {"u": user_id}
     if decision:
-        sql += " AND decision = :d"
+        sql += " AND j.decision = :d"
         params["d"] = decision
-    sql += " ORDER BY COALESCE(posted_at, created_at) DESC, id LIMIT 500"
+    sql += " ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id LIMIT 500"
     return [dict(r) for r in conn.execute(text(sql), params).mappings()]
 
 

@@ -1133,3 +1133,24 @@ input[type="checkbox"] {
 @media (prefers-reduced-motion: reduce) {
   .job-card { animation: none; transition: none; }
 }
+/* ---------- Matching ---------- */
+.badge.fit-strong { background: var(--magenta); color: #ffffff; }
+.badge.fit-stretch { background: #e4ecf7; color: var(--chart-blue); }
+.badge.fit-weak { background: var(--grid); color: var(--ink-soft); }
+.job-group { margin-bottom: 1.5rem; }
+.group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1rem; margin: 1.5rem 0 0.75rem; }
+.group-head h2 { margin: 0; font-size: 1.6rem; }
+.group-ineligible summary { margin: 1rem 0; font-weight: 700; color: var(--ink-soft); cursor: pointer; }
+.fit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.fit-label { font-variation-settings: "wdth" 75; font-weight: 800; font-size: 1.3rem; }
+.fit-label-strong { color: var(--magenta); }
+.fit-label-stretch { color: var(--chart-blue); }
+.fit-label-weak, .fit-label-ineligible { color: var(--ink-soft); }
+.fit-score { font-variation-settings: "wdth" 70; font-weight: 800; font-size: 2.25rem; font-variant-numeric: tabular-nums; }
+.meter { height: 8px; margin: 0.5rem 0 1rem; overflow: hidden; border-radius: 999px; background: var(--grid); }
+.meter span { display: block; height: 100%; border-radius: 999px; background: var(--magenta); transform-origin: left center; animation: grow 0.6s ease-out both; }
+.panel .evidence-list, .panel .gap-list { margin: 0; padding-left: 1.1rem; color: var(--ink); }
+.evidence-list li + li, .gap-list li + li { margin-top: 0.5rem; }
+.panel .fit-requirements ul { color: var(--danger); }
+@keyframes grow { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .meter span { animation: none; } }

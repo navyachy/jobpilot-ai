@@ -9,6 +9,13 @@ export const SOURCE_LABELS: Record<string, string> = {
   ashby: "Company careers page",
 };
 
+export const FIT_LABELS: Record<string, string> = {
+  strong: "Strong fit",
+  stretch: "Stretch fit",
+  weak: "Weak fit",
+  not_assessed: "Not assessed",
+};
+
 export function timeAgo(iso: string | null): string | null {
   if (!iso) return null;
   const then = new Date(iso).getTime();

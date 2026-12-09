@@ -127,15 +127,19 @@ def load_plan(conn: Connection, user_id: UUID) -> SearchPlan:
 
 
 def _check_not_busy(conn: Connection, user_id: UUID) -> None:
-    recent = conn.execute(
+    seconds_left = conn.execute(
         text(
-            "SELECT EXISTS (SELECT 1 FROM jobpilot.discovery_runs WHERE user_id = :u "
-            "AND started_at > now() - CAST(:cooldown AS interval))"
+            "SELECT EXTRACT(EPOCH FROM (max(started_at) + CAST(:cooldown AS interval) - now())) "
+            "FROM jobpilot.discovery_runs WHERE user_id = :u"
         ),
         {"u": user_id, "cooldown": f"{int(COOLDOWN.total_seconds())} seconds"},
     ).scalar_one()
-    if recent:
-        raise DiscoveryBusy("JobPilot searched moments ago. Try again in a few minutes.")
+    if seconds_left is not None and float(seconds_left) > 0:
+        minutes = max(1, -(-int(float(seconds_left)) // 60))
+        raise DiscoveryBusy(
+            f"JobPilot searched moments ago. You can search again in "
+            f"{minutes} minute{'' if minutes == 1 else 's'}."
+        )
 
 
 def _save_jobs(conn: Connection, user_id: UUID, candidates: list[FoundJob]) -> tuple[int, int]:

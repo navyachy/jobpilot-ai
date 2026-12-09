@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
@@ -12,16 +13,19 @@ import {
 
 import AppHeader from "@/components/AppHeader";
 import { ApiError, apiJson } from "@/lib/api";
-import { SOURCE_LABELS, formatSalary, timeAgo } from "@/lib/format";
+import { FIT_LABELS, SOURCE_LABELS, formatSalary, timeAgo } from "@/lib/format";
 import type {
   DiscoveryStatus,
   JobDecision,
   JobDetail,
   JobSummary,
+  MatchingResult,
   RunResult,
 } from "@/lib/jobTypes";
+import { runMatching } from "@/lib/matching";
 
 type Filter = JobDecision | "all";
+type GroupKey = "strong" | "stretch" | "not_assessed" | "weak" | "ineligible";
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "undecided", label: "To review" },
@@ -29,6 +33,24 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "rejected", label: "Passed" },
   { value: "all", label: "All" },
 ];
+
+const GROUPS: { key: GroupKey; title: string; hint: string }[] = [
+  { key: "strong", title: "Strong fit", hint: "Apply to these first." },
+  { key: "stretch", title: "Stretch fit", hint: "You're close. Open one to see what would close the gap." },
+  { key: "not_assessed", title: "Not assessed yet", hint: "" },
+  { key: "weak", title: "Weak fit", hint: "Probably not worth your time." },
+  { key: "ineligible", title: "Doesn't meet your requirements", hint: "Open one to see exactly why." },
+];
+
+function groupOf(job: JobSummary): GroupKey {
+  if (job.eligibility === "ineligible") return "ineligible";
+  if (job.fit === "strong" || job.fit === "stretch" || job.fit === "weak") return job.fit;
+  return "not_assessed";
+}
+
+function byScore(a: JobSummary, b: JobSummary): number {
+  return (b.fit_score ?? -1) - (a.fit_score ?? -1);
+}
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -58,6 +80,19 @@ function emptyMessage(filter: Filter, query: string, total: number): string {
   return "No jobs to show.";
 }
 
+function FitBadge({ job }: { job: JobSummary }) {
+  if (job.eligibility === "ineligible") {
+    return <span className="badge">{"Doesn't meet requirements"}</span>;
+  }
+  if (!job.fit || job.fit === "not_assessed") return null;
+  return (
+    <span className={`badge fit-${job.fit}`}>
+      {FIT_LABELS[job.fit]}
+      {job.fit_score !== null ? ` ${job.fit_score}` : ""}
+    </span>
+  );
+}
+
 type CardProps = {
   job: JobSummary;
   index: number;
@@ -84,6 +119,7 @@ function JobCard({ job, index, busy, onDecide }: CardProps) {
           {job.location ? `, ${job.location}` : ""}
         </p>
         <div className="job-meta">
+          <FitBadge job={job} />
           {salary && <span>{salary}</span>}
           <span>{when}</span>
           <span className="badge">{SOURCE_LABELS[job.source_kind] ?? job.source_name ?? job.source_kind}</span>
@@ -193,6 +229,10 @@ export default function JobsView({ email }: { email: string }) {
   const [message, setMessage] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [matchingText, setMatchingText] = useState<string | null>(null);
+  const [matchingBusy, setMatchingBusy] = useState(false);
+  const [aiState, setAiState] = useState<MatchingResult["ai_state"] | null>(null);
+  const matchingNow = useRef(false);
 
   const refresh = useCallback(async () => {
     const [loadedJobs, loadedStatus] = await Promise.all([
@@ -203,12 +243,43 @@ export default function JobsView({ email }: { email: string }) {
     setStatus(loadedStatus);
   }, []);
 
+  const match = useCallback(async () => {
+    if (matchingNow.current) return;
+    matchingNow.current = true;
+    setMatchingBusy(true);
+    setMatchingText("Checking jobs against your requirements");
+    try {
+      const { result, assessed } = await runMatching(async (progress, soFar) => {
+        setAiState(progress.ai_state);
+        if (progress.ai_state === "on" && progress.remaining > 0) {
+          setMatchingText(`Matching jobs to your profile: ${soFar} done, ${progress.remaining} to go`);
+        }
+        setJobs(await apiJson<JobSummary[]>("/api/jobs"));
+      });
+      if (result.fit_failed > 0) {
+        setMatchingText("The AI was busy, so some jobs aren't assessed yet. JobPilot will try again later.");
+      } else if (assessed > 0) {
+        setMatchingText(`Matched ${plural(assessed, "job")} to your profile.`);
+      } else {
+        setMatchingText(null);
+      }
+    } catch (err) {
+      setMatchingText(null);
+      setErrorText(err instanceof Error ? err.message : "Matching failed. Try again later.");
+    } finally {
+      matchingNow.current = false;
+      setMatchingBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         await apiJson("/api/me/initialize", { method: "POST" });
-        if (active) await refresh();
+        if (!active) return;
+        await refresh();
+        void match();
       } catch (err) {
         if (active) setErrorText(err instanceof Error ? err.message : "Your jobs didn't load.");
       }
@@ -216,7 +287,7 @@ export default function JobsView({ email }: { email: string }) {
     return () => {
       active = false;
     };
-  }, [refresh]);
+  }, [refresh, match]);
 
   async function findJobs() {
     setRunning(true);
@@ -228,6 +299,7 @@ export default function JobsView({ email }: { email: string }) {
       setMessage(describeRun(result));
       setFilter("undecided");
       await refresh();
+      void match();
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) setNeedsSetup(true);
       setErrorText(err instanceof Error ? err.message : "The search failed. Try again.");
@@ -299,6 +371,17 @@ export default function JobsView({ email }: { email: string }) {
   const noSources = status !== null && status.sources.length === 0;
   const hasAdzuna = jobs?.some((job) => job.source_kind === "adzuna") ?? false;
   const canClear = (jobs ?? []).some((j) => j.decision === "undecided" && j.source_kind !== "manual");
+  const grouped = filter === "undecided" && !query.trim();
+
+  function renderList(items: JobSummary[]) {
+    return (
+      <ol className="job-list">
+        {items.map((job, index) => (
+          <JobCard key={job.id} job={job} index={index} busy={busyId === job.id} onDecide={decide} />
+        ))}
+      </ol>
+    );
+  }
 
   return (
     <div className="shell">
@@ -326,6 +409,12 @@ export default function JobsView({ email }: { email: string }) {
           Searching job sources. This takes a few seconds.
         </p>
       )}
+      {matchingText && (
+        <p className="dash-sub" role="status">
+          {matchingBusy && <span className="loading-dot" aria-hidden="true" />}
+          {matchingText}
+        </p>
+      )}
       {message && <p className="notice notice-ok" role="status">{message}</p>}
       {errorText && (
         <p className="notice notice-error" role="alert">
@@ -334,6 +423,18 @@ export default function JobsView({ email }: { email: string }) {
       )}
       {noSources && (
         <p className="notice notice-error">No job sources are set up on the server yet.</p>
+      )}
+      {aiState === "off" && (
+        <p className="banner">
+          Requirement checks are on. <Link href="/profile">Turn on AI assistance</Link> to see how
+          well each job fits you.
+        </p>
+      )}
+      {aiState === "needs_profile" && (
+        <p className="banner">
+          Save your skills and experience on the <Link href="/profile">Profile page</Link> to get
+          fit scores.
+        </p>
       )}
 
       <div className="jobs-toolbar">
@@ -382,11 +483,35 @@ export default function JobsView({ email }: { email: string }) {
         </div>
       )}
 
-      <ol className="job-list">
-        {visible.map((job, index) => (
-          <JobCard key={job.id} job={job} index={index} busy={busyId === job.id} onDecide={decide} />
-        ))}
-      </ol>
+      {grouped
+        ? GROUPS.map((group) => {
+            const items = visible.filter((job) => groupOf(job) === group.key).sort(byScore);
+            if (items.length === 0) return null;
+            if (group.key === "ineligible") {
+              return (
+                <details key={group.key} className="job-group group-ineligible">
+                  <summary>
+                    {group.title} ({items.length})
+                  </summary>
+                  <p className="small">{group.hint}</p>
+                  {renderList(items)}
+                </details>
+              );
+            }
+            return (
+              <section key={group.key} className="job-group" aria-label={group.title}>
+                <div className="group-head">
+                  <h2 className="display">{group.title}</h2>
+                  <span className="small">
+                    {plural(items.length, "job")}
+                    {group.hint ? `. ${group.hint}` : ""}
+                  </span>
+                </div>
+                {renderList(items)}
+              </section>
+            );
+          })
+        : renderList(visible)}
 
       <details className="panel manual-add">
         <summary>Found a job somewhere else? Add it yourself</summary>
@@ -401,6 +526,7 @@ export default function JobsView({ email }: { email: string }) {
                   : ""
               }`,
             );
+            void match();
           }}
         />
       </details>

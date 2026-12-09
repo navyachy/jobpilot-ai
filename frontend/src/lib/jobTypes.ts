@@ -1,4 +1,6 @@
 export type JobDecision = "undecided" | "saved" | "rejected";
+export type Eligibility = "eligible" | "ineligible";
+export type Fit = "strong" | "stretch" | "weak" | "not_assessed";
 
 export type JobSummary = {
   id: string;
@@ -17,6 +19,30 @@ export type JobSummary = {
   source_kind: string;
   posted_at: string | null;
   description_is_partial: boolean;
+  eligibility: Eligibility | null;
+  fit: Fit | null;
+  fit_score: number | null;
+};
+
+export type Evidence = { ref: string; id: string | null; label: string };
+
+export type Assessment = {
+  eligibility: Eligibility;
+  eligibility_reasons: string[];
+  eligibility_notes: string[];
+  fit: Fit;
+  fit_score: number | null;
+  fit_summary: string | null;
+  matched: { requirement: string; evidence: Evidence[] }[];
+  gaps: {
+    requirement: string;
+    kind: "surface" | "learn" | "real";
+    advice: string;
+    evidence: Evidence[];
+  }[];
+  removed_unsupported: number;
+  ai_status: "not_requested" | "ready" | "failed";
+  assessed_at: string;
 };
 
 export type JobDetail = JobSummary & {
@@ -24,6 +50,7 @@ export type JobDetail = JobSummary & {
   source_url: string | null;
   rejection_reason: string | null;
   updated_at: string;
+  assessment: Assessment | null;
 };
 
 export type DiscoveryRun = {
@@ -52,4 +79,14 @@ export type RunResult = {
   excluded: number;
   off_target: number;
   error: string | null;
+};
+
+export type MatchingResult = {
+  eligibility_checked: number;
+  eligible: number;
+  ineligible: number;
+  fit_assessed: number;
+  fit_failed: number;
+  remaining: number;
+  ai_state: "on" | "off" | "needs_profile";
 };
