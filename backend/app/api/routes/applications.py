@@ -1,4 +1,4 @@
-"""Applications: start from a job, track status, follow-ups."""
+"""Applications: start from a job, track status, follow-ups, and application packs."""
 
 from datetime import date, datetime
 from typing import Literal
@@ -7,8 +7,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 
+from app.ai.provider import AIUnavailable, get_ai_provider
 from app.core.auth import get_current_user_id
 from app.modules import applications as service
+from app.modules import packs
 from app.modules.accounts import active_user_transaction
 
 router = APIRouter(prefix="/api/applications", tags=["applications"])
@@ -62,6 +64,35 @@ class ApplicationUpdate(BaseModel):
         return value
 
 
+class PackAnswer(BaseModel):
+    question: str = Field(min_length=1, max_length=300)
+    answer: str = Field(default="", max_length=1500)
+
+
+class PackFlag(BaseModel):
+    field: str
+    sentence: str
+    terms: list[str]
+    numbers: list[str]
+
+
+class PackOut(BaseModel):
+    summary: str
+    cover_letter: str
+    answers: list[PackAnswer]
+    flags: list[PackFlag]
+    placeholders: list[str]
+    edited_by_user: bool
+    generated_at: datetime
+    updated_at: datetime
+
+
+class PackEdit(BaseModel):
+    summary: str = Field(default="", max_length=1500)
+    cover_letter: str = Field(default="", max_length=5000)
+    answers: list[PackAnswer] = Field(default_factory=list, max_length=5)
+
+
 def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, detail="Application not found")
 
@@ -112,3 +143,57 @@ def update_application(
     if application is None:
         raise _not_found()
     return application
+
+
+@router.get("/{application_id}/pack", response_model=PackOut | None)
+def get_pack(application_id: UUID, user_id: UUID = Depends(get_current_user_id)):
+    with active_user_transaction(user_id) as conn:
+        if service.get_application(conn, user_id, application_id) is None:
+            raise _not_found()
+        return packs.get_pack(conn, user_id, application_id)
+
+
+@router.post("/{application_id}/pack", response_model=PackOut)
+def write_pack(application_id: UUID, user_id: UUID = Depends(get_current_user_id)):
+    """Draft the pack with AI (consent required), then review every sentence."""
+    with active_user_transaction(user_id) as conn:
+        ctx = packs.load_pack_context(conn, user_id, application_id)
+        if ctx is None:
+            raise _not_found()
+        if not ctx["profile"]["ai_consent"]:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                detail="Turn on AI assistance on your Profile page to write an application pack.",
+            )
+        if not ctx["profile"]["profile_confirmed_at"] or not ctx["has_facts"]:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="Save your profile with your skills and experience first. "
+                       "The pack is written only from it.",
+            )
+    try:
+        raw = get_ai_provider().generate_json(
+            task="application_pack",
+            instructions=packs.PACK_INSTRUCTIONS,
+            data=packs.pack_data(ctx),
+            schema=packs.PACK_SCHEMA,
+        )
+    except AIUnavailable:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The AI is busy right now. Try again in a minute.",
+        ) from None
+    pack = packs.review_pack(packs.clean_pack(raw), packs.allowed_text(ctx))
+    with active_user_transaction(user_id) as conn:
+        return packs.save_pack(conn, user_id, application_id, pack, edited=False)
+
+
+@router.put("/{application_id}/pack", response_model=PackOut)
+def edit_pack(application_id: UUID, body: PackEdit, user_id: UUID = Depends(get_current_user_id)):
+    """Save the user's own edits. They are re-checked the same way."""
+    with active_user_transaction(user_id) as conn:
+        ctx = packs.load_pack_context(conn, user_id, application_id)
+        if ctx is None:
+            raise _not_found()
+        pack = packs.review_pack(body.model_dump(), packs.allowed_text(ctx))
+        return packs.save_pack(conn, user_id, application_id, pack, edited=True)

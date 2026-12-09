@@ -8,6 +8,8 @@ import { ApiError, apiJson } from "@/lib/api";
 import { STATUS_LABELS } from "@/lib/format";
 import type { ApplicationDetail, ApplicationEvent, ApplicationStatus } from "@/lib/jobTypes";
 
+import PackPanel from "./PackPanel";
+
 const PATH: ApplicationStatus[] = ["preparing", "applied", "assessment", "interview", "offer"];
 
 function describeEvent(event: ApplicationEvent): string {
@@ -192,6 +194,8 @@ export default function ApplicationDetailView({
                 </div>
               </section>
 
+              <PackPanel applicationId={app.id} />
+
               <section className="panel" aria-labelledby="details-heading">
                 <h2 id="details-heading" className="display">Details</h2>
                 <form onSubmit={saveDetails}>
@@ -221,14 +225,6 @@ export default function ApplicationDetailView({
                     {busy ? "Saving" : "Save details"}
                   </button>
                 </form>
-              </section>
-
-              <section className="panel" aria-labelledby="pack-heading">
-                <h2 id="pack-heading" className="display">Application pack</h2>
-                <p className="small">
-                  A tailored cover letter and answers to likely questions, written only from your
-                  confirmed profile, arrive in the next update.
-                </p>
               </section>
             </div>
 

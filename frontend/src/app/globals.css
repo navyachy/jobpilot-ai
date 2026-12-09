@@ -1178,3 +1178,17 @@ input[type="checkbox"] {
 .follow-panel { margin-top: 1.5rem; }
 .panel .follow-list { margin: 0 0 0.75rem; padding: 0; list-style: none; color: var(--ink); }
 .follow-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0; border-bottom: 1px solid var(--grid); }
+/* ---------- Application packs ---------- */
+.review-box { margin: 0 0 1.25rem; padding: 1rem 1.1rem; border-radius: 12px; background: #fdf0dc; color: #5c3d00; }
+.panel .review-box ul { margin: 0.5rem 0; padding-left: 1.2rem; color: #5c3d00; }
+.review-box p { margin: 0.5rem 0 0; }
+.draft-field { margin-bottom: 1.25rem; }
+.draft-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.35rem; }
+.draft-label { font-weight: 700; }
+.draft-field textarea {
+  width: 100%; min-height: 7rem; padding: 0.75rem 0.9rem; font: inherit; line-height: 1.6;
+  color: var(--ink); background: var(--card); border: 1.5px solid var(--grid-strong);
+  border-radius: 10px; resize: vertical;
+}
+.draft-field textarea.tall { min-height: 18rem; }
+.draft-field textarea:focus { outline: none; border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(168, 21, 95, 0.18); }

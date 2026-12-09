@@ -72,6 +72,23 @@ class MockProvider:
                     "gaps": [],
                 })
             return {"results": results}
+        if task == "application_pack":
+            title_match = re.search(r"^Title: (.+)$", data, re.MULTILINE)
+            title = title_match.group(1) if title_match else "this"
+            skills = [name for _, name in re.findall(r"^\[(S\d+)\] Skill: (.+)$", data, re.MULTILINE)][:3]
+            skill_text = ", ".join(skills) if skills else "the skills in my profile"
+            return {
+                "summary": f"I am applying for the {title} role. My experience includes {skill_text}.",
+                "cover_letter": (
+                    f"Dear Hiring Team,\n\nI am applying for the {title} role. I work with "
+                    f"{skill_text}. My notice period is [your notice period].\n\n[Your name]"
+                ),
+                "answers": [
+                    {"question": "Why this role?", "answer": f"The role uses {skill_text}, which I work with."},
+                    {"question": "What is your notice period?", "answer": "[your notice period]"},
+                    {"question": "What relevant experience do you have?", "answer": f"I have worked with {skill_text}."},
+                ],
+            }
         raise AIUnavailable(f"The mock AI has no answer for task '{task}'.")
 
 
