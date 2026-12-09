@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 const LINKS = [
     { href: "/dashboard", label: "Dashboard" },
     { href: "/profile", label: "Profile" },
+    { href: "/preferences", label: "Preferences" },
 ];
 
 export default function AppHeader({ email }: { email: string }) {

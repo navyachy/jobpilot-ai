@@ -1055,3 +1055,37 @@ a {
   padding: 0;
   color: var(--ink);
 }
+
+/* ---------- Preferences page ---------- */
+.check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.check-row label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--magenta);
+}
+
+.field input[type="range"] {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--magenta);
+}
+
+.save-bar-page {
+  background: linear-gradient(to top, var(--paper) 75%, transparent);
+}

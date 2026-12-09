@@ -72,4 +72,24 @@ export type ResumeDetail = ResumeSummary & {
 
 export function emptyVerifiedProfile(): VerifiedProfile {
     return { skills: [], experience: [], education: [], certifications: [], languages: [] };
+
 }
+
+export type WorkMode = "remote" | "hybrid" | "onsite";
+
+export type Preferences = {
+    target_titles: string[];
+    industries: string[];
+    locations: string[];
+    work_modes: WorkMode[];
+    min_salary: number | null;
+    salary_currency: string | null;
+    salary_period: "year" | "month" | "hour";
+    excluded_titles: string[];
+    excluded_companies: string[];
+    excluded_keywords: string[];
+    max_experience_gap_years: number | null;
+    min_match_threshold: number;
+    daily_review_cap: number;
+    updated_at: string;
+};

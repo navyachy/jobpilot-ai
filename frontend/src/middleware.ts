@@ -3,8 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/profile"];
-
+const PROTECTED_PREFIXES = ["/dashboard", "/profile", "/preferences"];
 export async function middleware(request: NextRequest) {
     let response = NextResponse.next({ request });
 

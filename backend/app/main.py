@@ -7,6 +7,7 @@ from app.api.routes.health import router as health_router
 from app.api.routes.discovery import router as discovery_router
 from app.api.routes.jobs import router as jobs_router
 from app.api.routes.me import router as me_router
+from app.api.routes.preferences import router as preferences_router
 from app.api.routes.profile import router as profile_router
 from app.api.routes.resumes import router as resumes_router
 from app.core.config import get_settings
@@ -32,3 +33,4 @@ app.include_router(jobs_router)
 app.include_router(profile_router)
 app.include_router(resumes_router)
 app.include_router(discovery_router)
+app.include_router(preferences_router)
