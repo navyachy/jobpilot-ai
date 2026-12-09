@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { apiFetch } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
+import AppHeader from "@/components/AppHeader";
 
 type Me = { user_id: string; account_state: string; full_name: string | null; timezone: string };
 type Summary = { jobs: Record<string, number>; applications: Record<string, number> };
@@ -61,18 +62,7 @@ export default function DashboardView({ email }: { email: string }) {
 
     return (
         <div className="shell">
-            <header className="topbar">
-                <Link href="/" className="wordmark">
-                    <span className="wordmark-mark" aria-hidden="true" />
-                    JobPilot
-                </Link>
-                <div className="user-chip">
-                    <span>{email}</span>
-                    <button className="btn btn-quiet" type="button" onClick={signOut}>
-                        Sign out
-                    </button>
-                </div>
-            </header>
+            <AppHeader email={email} />
 
             <section className="dash-head">
                 <h1 className="display dash-title">{greeting}.</h1>

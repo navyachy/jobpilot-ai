@@ -133,3 +133,23 @@ def test_gemini_does_not_retry_a_bad_request():
 def test_gemini_unreadable_reply_is_reported():
     with pytest.raises(AIUnavailable):
         call(make_gemini(lambda request: httpx.Response(200, json={"candidates": []})))
+
+
+def test_reformatted_dates_and_present_are_understood():
+    source = (
+        "Data Analyst, BrightCart Retail (Jun 2022 - Present)\n"
+        "Junior Analyst, Northwind (Jul 2021 - May 2022)"
+    )
+    base = {"headline": "", "skills": [], "education": [], "certifications": [], "languages": []}
+    raw = {**base, "experience": [
+        {"title": "Data Analyst", "company": "BrightCart Retail", "start": "June 2022",
+         "end": "Present", "current": False, "highlights": []},
+        {"title": "Junior Analyst", "company": "Northwind", "start": "07/2021",
+         "end": "May 2022", "current": False, "highlights": []},
+        {"title": "Data Analyst", "company": "BrightCart Retail", "start": "Jan 2019",
+         "end": "", "current": False, "highlights": []},
+    ]}
+    first, second, invented = ground_profile(raw, source)["experience"]
+    assert (first["start"], first["end"], first["current"]) == ("June 2022", "", True)
+    assert (second["start"], second["end"], second["current"]) == ("07/2021", "May 2022", False)
+    assert invented["start"] == ""  # 2019 is not in the resume
