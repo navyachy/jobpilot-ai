@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import AppHeader from "@/components/AppHeader";
 import { ApiError, apiJson } from "@/lib/api";
 import { FIT_LABELS, SOURCE_LABELS, formatSalary, timeAgo } from "@/lib/format";
-import type { Assessment, JobDecision, JobDetail } from "@/lib/jobTypes";
+import type { ApplicationDetail, Assessment, Evidence, JobDecision, JobDetail } from "@/lib/jobTypes";
 import { runMatching } from "@/lib/matching";
 
 const DECISION_MESSAGES: Record<JobDecision, string> = {
@@ -22,12 +22,27 @@ const GAP_KINDS: { key: "surface" | "learn" | "real"; title: string; hint: strin
     title: "Show it better",
     hint: "You have related experience. Describe it in the job's terms, truthfully.",
   },
-  { key: "learn", title: "Quick to learn", hint: "Skills you could pick up in a few weeks." },
+  { key: "learn", title: "Quick to learn", hint: "Tools or skills you could pick up in a few weeks." },
   { key: "real", title: "Real gaps", hint: "Things that take longer. Be honest about these if asked." },
 ];
 
-function labels(evidence: { label: string }[]): string {
+function labels(evidence: Evidence[]): string {
   return evidence.map((e) => e.label).join(", ");
+}
+
+function FactsUsed({ evidence }: { evidence: Evidence[] }) {
+  const withText = evidence.filter((e) => e.text);
+  if (withText.length === 0) return null;
+  return (
+    <details className="facts-used">
+      <summary>Your facts used</summary>
+      <ul>
+        {withText.map((e) => (
+          <li key={e.ref}>{e.text}</li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 type FitPanelProps = {
@@ -113,9 +128,13 @@ function FitPanel({ assessment, checking, onCheck }: FitPanelProps) {
                     <li key={g.requirement}>
                       <strong>{g.requirement}</strong>
                       {g.advice ? `: ${g.advice}` : ""}
-                      {g.evidence.length > 0 && (
-                        <span className="small"> Based on: {labels(g.evidence)}</span>
+                      {g.unsupported_terms && g.unsupported_terms.length > 0 && (
+                        <span className="claim-flag">
+                          Check this: your profile doesn&apos;t say{" "}
+                          {g.unsupported_terms.map((t) => `"${t}"`).join(", ")}.
+                        </span>
                       )}
+                      <FactsUsed evidence={g.evidence} />
                     </li>
                   ))}
                 </ul>
@@ -133,9 +152,7 @@ function FitPanel({ assessment, checking, onCheck }: FitPanelProps) {
       ) : (
         a.eligibility === "eligible" && (
           <p className="small">
-            {a.ai_status === "failed"
-              ? "The AI was busy last time. "
-              : "Fit isn't assessed yet. "}
+            {a.ai_status === "failed" ? "The AI was busy last time. " : "Fit isn't assessed yet. "}
             <button className="text-button" type="button" disabled={checking} onClick={onCheck}>
               {checking ? "Checking" : "Check fit now"}
             </button>
@@ -217,6 +234,15 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
       router.push("/jobs");
     });
   };
+
+  const startApplication = () =>
+    act(async () => {
+      const application = await apiJson<ApplicationDetail>("/api/applications", {
+        method: "POST",
+        body: JSON.stringify({ job_id: jobId }),
+      });
+      router.push(`/applications/${application.id}`);
+    });
 
   async function checkFit() {
     setChecking(true);
@@ -318,6 +344,35 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
             </div>
 
             <aside className="stack-tight">
+              <section className="panel" aria-labelledby="apply-heading">
+                <h2 id="apply-heading" className="display">Apply</h2>
+                {job.application_id ? (
+                  <>
+                    <p className="small">You&apos;ve started an application for this job.</p>
+                    <Link className="btn" href={`/applications/${job.application_id}`}>
+                      Open application
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <p className="small">
+                      Track your progress and follow-ups. JobPilot never applies for you.
+                    </p>
+                    <button className="btn" type="button" disabled={busy} onClick={startApplication}>
+                      Start application
+                    </button>
+                  </>
+                )}
+                {job.source_url && (
+                  <p style={{ marginTop: "0.75rem" }}>
+                    <a className="btn btn-quiet btn-small" href={job.source_url} target="_blank"
+                      rel="noopener noreferrer">
+                      Open listing
+                    </a>
+                  </p>
+                )}
+              </section>
+
               <section className="panel" aria-labelledby="decision-heading">
                 <h2 id="decision-heading" className="display">Your decision</h2>
                 {rejecting ? (
@@ -364,19 +419,7 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
                 )}
               </section>
 
-              {job.source_url && (
-                <section className="panel" aria-labelledby="listing-heading">
-                  <h2 id="listing-heading" className="display">Apply</h2>
-                  <p className="small">
-                    Opens the original listing. JobPilot never applies for you.
-                  </p>
-                  <a className="btn" href={job.source_url} target="_blank" rel="noopener noreferrer">
-                    Open listing
-                  </a>
-                </section>
-              )}
-
-              {job.source_kind === "manual" && (
+              {job.source_kind === "manual" && !job.application_id && (
                 <button className="text-button danger" type="button" disabled={busy} onClick={remove}>
                   Delete this job
                 </button>

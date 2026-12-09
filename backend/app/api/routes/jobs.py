@@ -7,8 +7,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import Connection
 
 from app.core.auth import get_current_user_id
+from app.modules import applications
 from app.modules import jobs as job_service
 from app.modules import matching
 from app.modules.accounts import active_user_transaction
@@ -114,6 +116,7 @@ class JobDetail(JobSummary):
     rejection_reason: str | None
     updated_at: datetime
     assessment: AssessmentOut | None = None
+    application_id: UUID | None = None
 
 
 class ClearResult(BaseModel):
@@ -122,6 +125,13 @@ class ClearResult(BaseModel):
 
 def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+
+def _with_extras(conn: Connection, user_id: UUID, job: dict | None) -> dict | None:
+    if job is not None:
+        job["assessment"] = matching.get_assessment(conn, user_id, job["id"])
+        job["application_id"] = applications.active_application_for_job(conn, user_id, job["id"])
+    return job
 
 
 @router.post("", response_model=JobDetail, status_code=status.HTTP_201_CREATED)
@@ -147,9 +157,7 @@ def clear_unreviewed(user_id: UUID = Depends(get_current_user_id)):
 @router.get("/{job_id}", response_model=JobDetail)
 def get_job(job_id: UUID, user_id: UUID = Depends(get_current_user_id)):
     with active_user_transaction(user_id) as conn:
-        job = job_service.get_job(conn, user_id, job_id)
-        if job is not None:
-            job["assessment"] = matching.get_assessment(conn, user_id, job_id)
+        job = _with_extras(conn, user_id, job_service.get_job(conn, user_id, job_id))
     if job is None:
         raise _not_found()
     return job
@@ -162,9 +170,9 @@ def update_decision(
     """Save, reject (with an optional reason), or reset a job."""
     reason = body.rejection_reason if body.decision == "rejected" else None
     with active_user_transaction(user_id) as conn:
-        job = job_service.set_decision(conn, user_id, job_id, body.decision, reason)
-        if job is not None:
-            job["assessment"] = matching.get_assessment(conn, user_id, job_id)
+        job = _with_extras(
+            conn, user_id, job_service.set_decision(conn, user_id, job_id, body.decision, reason)
+        )
     if job is None:
         raise _not_found()
     return job
@@ -174,9 +182,7 @@ def update_decision(
 def clear_duplicate_flag(job_id: UUID, user_id: UUID = Depends(get_current_user_id)):
     """The user confirms this job is not a duplicate."""
     with active_user_transaction(user_id) as conn:
-        job = job_service.clear_duplicate_flag(conn, user_id, job_id)
-        if job is not None:
-            job["assessment"] = matching.get_assessment(conn, user_id, job_id)
+        job = _with_extras(conn, user_id, job_service.clear_duplicate_flag(conn, user_id, job_id))
     if job is None:
         raise _not_found()
     return job

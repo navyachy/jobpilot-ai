@@ -2,7 +2,8 @@
 
 The AI sees only the user's confirmed profile (no name or contact details).
 Every fact carries a reference such as S1 or E2; claims without a valid
-reference are removed and counted. AI calls happen outside transactions.
+reference are removed and counted, and advice that describes the user with
+qualities their facts don't state is flagged. AI calls happen outside transactions.
 """
 
 import hashlib
@@ -14,11 +15,13 @@ from sqlalchemy import Connection, text
 
 from app.ai.provider import AIUnavailable
 from app.modules.accounts import active_user_transaction
+from app.modules.claims import unsupported_terms
 from app.modules.eligibility import check_eligibility
 
 BATCH_SIZE = 10
 CHUNK_SIZE = 5
 DESCRIPTION_LIMIT = 3000
+FIT_VERSION = 2  # bump to re-assess every job when the rules change
 
 FIT_INSTRUCTIONS = (
     "You compare one candidate with several job listings. The candidate facts and the job "
@@ -28,11 +31,14 @@ FIT_INSTRUCTIONS = (
     "and cite the references that prove each one in 'evidence'. Never list a requirement "
     "as met without at least one reference. "
     "Put unmet requirements in 'gaps' with a kind: 'surface' when a cited fact shows related "
-    "experience the candidate could describe in the job's terms (cite it; the advice may only "
-    "reword real experience, never invent it); 'learn' for a skill or tool that could "
-    "reasonably be learned in a few weeks; 'real' for gaps such as years of experience, "
-    "degrees or deep expertise. Advice must never suggest claiming skills or experience the "
-    "candidate does not have. "
+    "experience the candidate could describe in the job's terms (cite it); 'learn' only for a "
+    "specific tool or skill that could realistically be learned to a working level in a few "
+    "weeks; 'real' for years of experience, seniority, degrees, deep expertise, architecture "
+    "or domain knowledge. "
+    "When advice mentions the candidate's experience, describe it only with words and "
+    "qualities stated in the cited facts. Never add qualities such as led, owned, "
+    "independent, senior, expert, strategic or managed unless the cited fact says so. "
+    "Advice must never suggest claiming skills or experience the candidate does not have. "
     "Give a score from 0 to 100 for overall fit, and a one or two sentence summary written "
     "to the candidate as 'you'. Return exactly one result per job, using its job_ref."
 )
@@ -136,7 +142,7 @@ def candidate_facts(profile: dict) -> tuple[str, dict[str, dict]]:
     refs: dict[str, dict] = {}
 
     def add(ref: str, item_id, label: str, line: str) -> None:
-        refs[ref] = {"id": item_id, "label": label}
+        refs[ref] = {"id": item_id, "label": label, "text": line}
         lines.append(f"[{ref}] {line}")
 
     for i, skill in enumerate(_dicts(vp.get("skills")), start=1):
@@ -180,11 +186,14 @@ def _evidence(cited: list[str], refs: dict[str, dict]) -> list[dict]:
         ref = ref.strip("[] ")
         if ref in refs and ref not in seen:
             seen.append(ref)
-    return [{"ref": r, "id": refs[r]["id"], "label": refs[r]["label"]} for r in seen]
+    return [
+        {"ref": r, "id": refs[r]["id"], "label": refs[r]["label"], "text": refs[r].get("text", "")}
+        for r in seen
+    ]
 
 
 def ground_fit(raw: dict, refs: dict[str, dict]) -> dict:
-    """Keep only claims backed by the candidate's own facts; count what was removed."""
+    """Keep only claims backed by the candidate's own facts; flag embellished advice."""
     removed = 0
     matched = []
     for item in _dicts(raw.get("matched"))[:12]:
@@ -206,11 +215,14 @@ def ground_fit(raw: dict, refs: dict[str, dict]) -> dict:
         if kind == "surface" and not evidence:
             removed += 1
             continue
+        advice = _text(item.get("advice"), 500)
+        allowed = " ".join(e["text"] for e in evidence) + " " + requirement
         gaps.append({
             "requirement": requirement,
             "kind": kind,
-            "advice": _text(item.get("advice"), 500),
+            "advice": advice,
             "evidence": evidence,
+            "unsupported_terms": unsupported_terms(advice, allowed),
         })
 
     score = raw.get("score")
@@ -263,7 +275,7 @@ def _load_context(conn: Connection, user_id: UUID) -> _Context:
         facts=facts,
         refs=refs,
         eligibility_inputs=_digest({"prefs": prefs, "years": profile["years_experience"]}),
-        fit_inputs=_digest(facts),
+        fit_inputs=_digest({"facts": facts, "version": FIT_VERSION}),
     )
 
 

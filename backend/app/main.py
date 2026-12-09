@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.applications import router as applications_router
 from app.api.routes.discovery import router as discovery_router
 from app.api.routes.health import router as health_router
 from app.api.routes.jobs import router as jobs_router
@@ -36,3 +37,4 @@ app.include_router(resumes_router)
 app.include_router(discovery_router)
 app.include_router(preferences_router)
 app.include_router(matching_router)
+app.include_router(applications_router)

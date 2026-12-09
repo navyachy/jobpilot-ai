@@ -5,8 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import AppHeader from "@/components/AppHeader";
 import { ApiError, apiJson } from "@/lib/api";
-import { timeAgo } from "@/lib/format";
-import type { DiscoveryStatus, RunResult } from "@/lib/jobTypes";
+import { formatDate, timeAgo } from "@/lib/format";
+import type { ApplicationSummary, DiscoveryStatus, RunResult } from "@/lib/jobTypes";
 
 type Me = { user_id: string; account_state: string; full_name: string | null; timezone: string };
 type Summary = { jobs: Record<string, number>; applications: Record<string, number> };
@@ -62,6 +62,7 @@ export default function DashboardView({ email }: { email: string }) {
   const [greeting, setGreeting] = useState("Welcome back");
   const [search, setSearch] = useState<SearchState>({ kind: "idle" });
   const [lastSearched, setLastSearched] = useState<string | null>(null);
+  const [followUps, setFollowUps] = useState<ApplicationSummary[]>([]);
   const started = useRef(false);
 
   useEffect(() => {
@@ -72,12 +73,14 @@ export default function DashboardView({ email }: { email: string }) {
     (async () => {
       try {
         const me = await apiJson<Me>("/api/me/initialize", { method: "POST" });
-        const [summary, status] = await Promise.all([
+        const [summary, status, due] = await Promise.all([
           apiJson<Summary>("/api/me/summary"),
           apiJson<DiscoveryStatus>("/api/discovery/status"),
+          apiJson<ApplicationSummary[]>("/api/applications/follow-ups"),
         ]);
         setState({ status: "ready", me, summary });
         setLastSearched(status.last_run?.started_at ?? null);
+        setFollowUps(due);
 
         if (status.due && status.sources.length > 0) {
           setSearch({ kind: "searching" });
@@ -121,6 +124,24 @@ export default function DashboardView({ email }: { email: string }) {
         <p className="notice notice-error" role="alert">
           {search.text} {search.setup && <Link href="/preferences">Open Preferences</Link>}
         </p>
+      )}
+
+      {followUps.length > 0 && (
+        <section className="panel follow-panel" aria-labelledby="follow-heading">
+          <h2 id="follow-heading" className="display">Follow up today</h2>
+          <ul className="follow-list">
+            {followUps.map((app) => (
+              <li key={app.id}>
+                <span>
+                  <strong>{app.job_title}</strong> at {app.job_company}
+                  {app.next_follow_up_on ? `, due ${formatDate(app.next_follow_up_on)}` : ""}
+                </span>
+                <Link href={`/applications/${app.id}`}>Open application</Link>
+              </li>
+            ))}
+          </ul>
+          <p className="small">JobPilot never sends messages for you. Follow up yourself, then update the application.</p>
+        </section>
       )}
 
       {state.status === "loading" && (

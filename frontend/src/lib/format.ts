@@ -16,6 +16,16 @@ export const FIT_LABELS: Record<string, string> = {
   not_assessed: "Not assessed",
 };
 
+export const STATUS_LABELS: Record<string, string> = {
+  preparing: "Preparing",
+  applied: "Applied",
+  assessment: "Assessment",
+  interview: "Interview",
+  offer: "Offer",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+};
+
 export function timeAgo(iso: string | null): string | null {
   if (!iso) return null;
   const then = new Date(iso).getTime();
@@ -33,6 +43,26 @@ export function timeAgo(iso: string | null): string | null {
   const weeks = Math.round(days / 7);
   if (weeks < 9) return `${weeks} weeks ago`;
   return new Date(iso).toLocaleDateString("en-IN");
+}
+
+/** "2026-12-09" -> "9 Dec 2026", in the user's own calendar. */
+export function formatDate(day: string | null): string | null {
+  if (!day) return null;
+  const [y, m, d] = day.split("-").map(Number);
+  if (!y || !m || !d) return day;
+  return new Date(y, m - 1, d).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+/** Today's date as "YYYY-MM-DD" in the browser's timezone. */
+export function todayLocal(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 function money(amount: number, currency: string): string {

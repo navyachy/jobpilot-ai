@@ -1154,3 +1154,27 @@ input[type="checkbox"] {
 .panel .fit-requirements ul { color: var(--danger); }
 @keyframes grow { from { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .meter span { animation: none; } }
+/* ---------- Applications ---------- */
+.panel .stepper { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.step {
+  padding: 0.5rem 1rem; border: 1.5px solid var(--grid-strong); border-radius: 999px;
+  background: var(--card); font: inherit; font-weight: 650; color: var(--ink-soft); cursor: pointer;
+}
+.step.done { border-color: var(--magenta); color: var(--magenta); }
+.step.current { border-color: var(--magenta); background: var(--magenta); color: #ffffff; }
+.status-badge.status-applied, .status-badge.status-assessment, .status-badge.status-interview { background: #e4ecf7; color: var(--chart-blue); }
+.status-badge.status-offer { background: var(--magenta); color: #ffffff; }
+.status-badge.status-rejected, .status-badge.status-withdrawn { background: var(--grid); color: var(--ink-soft); }
+.job-card.status-offer, .job-card.status-interview { border-left-color: var(--magenta); }
+.job-card.status-rejected, .job-card.status-withdrawn { opacity: 0.7; }
+.job-meta .due { color: var(--magenta); font-weight: 700; }
+.panel .timeline { margin: 0; padding: 0; list-style: none; color: var(--ink); }
+.timeline li { position: relative; padding: 0 0 1rem 1.25rem; border-left: 2px solid var(--grid-strong); }
+.timeline li::before { content: ""; position: absolute; left: -6px; top: 0.35rem; width: 10px; height: 10px; border-radius: 50%; background: var(--magenta); }
+.timeline time { display: block; font-size: 0.85rem; color: var(--ink-soft); }
+.claim-flag { display: block; margin-top: 0.25rem; font-size: 0.92rem; font-weight: 600; color: #8a5a00; }
+.facts-used { margin-top: 0.35rem; font-size: 0.9rem; color: var(--ink-soft); }
+.facts-used summary { cursor: pointer; }
+.follow-panel { margin-top: 1.5rem; }
+.panel .follow-list { margin: 0 0 0.75rem; padding: 0; list-style: none; color: var(--ink); }
+.follow-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0; border-bottom: 1px solid var(--grid); }

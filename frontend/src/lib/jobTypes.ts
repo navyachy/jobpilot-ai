@@ -24,7 +24,7 @@ export type JobSummary = {
   fit_score: number | null;
 };
 
-export type Evidence = { ref: string; id: string | null; label: string };
+export type Evidence = { ref: string; id: string | null; label: string; text?: string };
 
 export type Assessment = {
   eligibility: Eligibility;
@@ -39,6 +39,7 @@ export type Assessment = {
     kind: "surface" | "learn" | "real";
     advice: string;
     evidence: Evidence[];
+    unsupported_terms?: string[];
   }[];
   removed_unsupported: number;
   ai_status: "not_requested" | "ready" | "failed";
@@ -51,6 +52,7 @@ export type JobDetail = JobSummary & {
   rejection_reason: string | null;
   updated_at: string;
   assessment: Assessment | null;
+  application_id: string | null;
 };
 
 export type DiscoveryRun = {
@@ -89,4 +91,41 @@ export type MatchingResult = {
   fit_failed: number;
   remaining: number;
   ai_state: "on" | "off" | "needs_profile";
+};
+
+export type ApplicationStatus =
+  | "preparing"
+  | "applied"
+  | "assessment"
+  | "interview"
+  | "offer"
+  | "rejected"
+  | "withdrawn";
+
+export type ApplicationSummary = {
+  id: string;
+  job_id: string;
+  status: ApplicationStatus;
+  applied_on: string | null;
+  notes: string | null;
+  next_follow_up_on: string | null;
+  created_at: string;
+  updated_at: string;
+  job_title: string;
+  job_company: string;
+  job_location: string | null;
+  job_url: string | null;
+};
+
+export type ApplicationEvent = {
+  event_type: string;
+  from_status: ApplicationStatus | null;
+  to_status: ApplicationStatus | null;
+  actor: string;
+  occurred_at: string;
+};
+
+export type ApplicationDetail = ApplicationSummary & {
+  events: ApplicationEvent[];
+  created: boolean;
 };
