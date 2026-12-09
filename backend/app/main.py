@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.health import router as health_router
+from app.api.routes.discovery import router as discovery_router
 from app.api.routes.jobs import router as jobs_router
 from app.api.routes.me import router as me_router
 from app.api.routes.profile import router as profile_router
@@ -30,3 +31,4 @@ app.include_router(me_router)
 app.include_router(jobs_router)
 app.include_router(profile_router)
 app.include_router(resumes_router)
+app.include_router(discovery_router)

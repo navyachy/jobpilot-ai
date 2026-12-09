@@ -85,6 +85,9 @@ class JobSummary(BaseModel):
     decision: str
     duplicate_of_job_id: UUID | None
     created_at: datetime
+    source_kind: str
+    posted_at: datetime | None
+    description_is_partial: bool
 
 
 class JobDetail(JobSummary):

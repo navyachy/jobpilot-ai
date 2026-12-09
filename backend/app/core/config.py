@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     # Comma-separated models to try when the main one is busy.
     gemini_fallback_models: str = "gemini-3.1-flash-lite"
 
+    # Job sources (decision A-12). Adzuna's country code for India is "in".
+    adzuna_app_id: str | None = None
+    adzuna_app_key: SecretStr | None = None
+    adzuna_country: str = "in"
+    jooble_api_key: SecretStr | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

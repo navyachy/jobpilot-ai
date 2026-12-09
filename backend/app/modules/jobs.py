@@ -10,11 +10,12 @@ from sqlalchemy import Connection, text
 DETAIL_COLUMNS = (
     "id, title, company, location, work_mode, salary_min, salary_max, salary_currency, "
     "salary_period, description, source_url, source_name, decision, rejection_reason, "
-    "duplicate_of_job_id, created_at, updated_at"
+    "duplicate_of_job_id, created_at, updated_at, source_kind, posted_at, description_is_partial"
 )
 SUMMARY_COLUMNS = (
     "id, title, company, location, work_mode, salary_min, salary_max, salary_currency, "
-    "salary_period, source_name, decision, duplicate_of_job_id, created_at"
+    "salary_period, source_name, decision, duplicate_of_job_id, created_at, "
+    "source_kind, posted_at, description_is_partial"
 )
 
 _COMPANY_SUFFIXES = {
@@ -100,7 +101,7 @@ def list_jobs(conn: Connection, user_id: UUID, decision: str | None = None) -> l
     if decision:
         sql += " AND decision = :d"
         params["d"] = decision
-    sql += " ORDER BY created_at DESC, id LIMIT 500"
+    sql += " ORDER BY COALESCE(posted_at, created_at) DESC, id LIMIT 500"
     return [dict(r) for r in conn.execute(text(sql), params).mappings()]
 
 
