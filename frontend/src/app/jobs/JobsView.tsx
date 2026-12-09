@@ -1,0 +1,384 @@
+"use client";
+
+import Link from "next/link";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
+
+import AppHeader from "@/components/AppHeader";
+import { ApiError, apiJson } from "@/lib/api";
+import { SOURCE_LABELS, formatSalary, timeAgo } from "@/lib/format";
+import type {
+  DiscoveryStatus,
+  JobDecision,
+  JobDetail,
+  JobSummary,
+  RunResult,
+} from "@/lib/jobTypes";
+
+type Filter = JobDecision | "all";
+
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "undecided", label: "To review" },
+  { value: "saved", label: "Saved" },
+  { value: "rejected", label: "Passed" },
+  { value: "all", label: "All" },
+];
+
+function describeRun(result: RunResult): string {
+  if (result.status === "failed") {
+    return `The job search couldn't finish (${result.error ?? "source unavailable"}). Try again later.`;
+  }
+  const parts = [`Found ${result.found} job${result.found === 1 ? "" : "s"}`, `${result.new} new`];
+  if (result.already_seen) parts.push(`${result.already_seen} already in your list`);
+  if (result.excluded) parts.push(`${result.excluded} hidden by your exclusions`);
+  const note =
+    result.status === "partial" ? " Some searches didn't finish; the rest were saved." : "";
+  return `${parts.join(", ")}.${note}`;
+}
+
+function emptyMessage(filter: Filter, query: string, total: number): string {
+  if (query.trim()) return `No jobs match "${query.trim()}".`;
+  if (total === 0) {
+    return "No jobs yet. Click Find jobs now and JobPilot will search using your preferences and profile.";
+  }
+  if (filter === "undecided") return "You're all caught up. Nothing new to review.";
+  if (filter === "saved") return "Nothing saved yet. Save the jobs you want to apply for.";
+  if (filter === "rejected") return "You haven't passed on any jobs.";
+  return "No jobs to show.";
+}
+
+type CardProps = {
+  job: JobSummary;
+  index: number;
+  busy: boolean;
+  onDecide: (job: JobSummary, decision: JobDecision) => void;
+};
+
+function JobCard({ job, index, busy, onDecide }: CardProps) {
+  const salary = formatSalary(job);
+  const when = job.posted_at
+    ? `Posted ${timeAgo(job.posted_at)}`
+    : `Added ${timeAgo(job.created_at)}`;
+  return (
+    <li
+      className={`job-card decision-${job.decision}`}
+      style={{ "--i": Math.min(index, 12) } as CSSProperties}
+    >
+      <div className="job-main">
+        <Link href={`/jobs/${job.id}`} className="job-title">
+          {job.title}
+        </Link>
+        <p className="job-company">
+          {job.company}
+          {job.location ? `, ${job.location}` : ""}
+        </p>
+        <div className="job-meta">
+          {salary && <span>{salary}</span>}
+          <span>{when}</span>
+          <span className="badge">{SOURCE_LABELS[job.source_kind] ?? job.source_name ?? job.source_kind}</span>
+          {job.duplicate_of_job_id && <span className="badge badge-warn">Possible duplicate</span>}
+          {job.decision === "saved" && <span className="badge badge-ok">Saved</span>}
+          {job.decision === "rejected" && <span className="badge">Passed</span>}
+        </div>
+      </div>
+      <div className="job-actions">
+        {job.decision !== "saved" && (
+          <button className="btn btn-small" type="button" disabled={busy}
+            onClick={() => onDecide(job, "saved")}>
+            Save
+          </button>
+        )}
+        {job.decision !== "rejected" && (
+          <button className="btn btn-quiet btn-small" type="button" disabled={busy}
+            onClick={() => onDecide(job, "rejected")}>
+            Not for me
+          </button>
+        )}
+        {job.decision !== "undecided" && (
+          <button className="text-button" type="button" disabled={busy}
+            onClick={() => onDecide(job, "undecided")}>
+            Undo
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+const EMPTY_FORM = { title: "", company: "", location: "", source_url: "", description: "" };
+
+function ManualJobForm({ onAdded }: { onAdded: (job: JobDetail) => Promise<void> }) {
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  function set(field: keyof typeof EMPTY_FORM, value: string) {
+    setForm((f) => ({ ...f, [field]: value }));
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setErrorText(null);
+    try {
+      const job = await apiJson<JobDetail>("/api/jobs", {
+        method: "POST",
+        body: JSON.stringify(form),
+      });
+      setForm(EMPTY_FORM);
+      await onAdded(job);
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "Adding the job failed.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <div className="form-grid">
+        <label className="field">
+          <span>Job title</span>
+          <input required maxLength={300} value={form.title}
+            onChange={(e) => set("title", e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Company</span>
+          <input required maxLength={300} value={form.company}
+            onChange={(e) => set("company", e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Location (optional)</span>
+          <input maxLength={200} value={form.location}
+            onChange={(e) => set("location", e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Link to the listing (optional)</span>
+          <input type="url" maxLength={2048} placeholder="https://" value={form.source_url}
+            onChange={(e) => set("source_url", e.target.value)} />
+        </label>
+      </div>
+      <label className="field">
+        <span>Job description</span>
+        <textarea required maxLength={100000} value={form.description}
+          onChange={(e) => set("description", e.target.value)} />
+      </label>
+      <button className="btn" type="submit" disabled={saving}>
+        {saving ? "Adding" : "Add job"}
+      </button>
+      {errorText && <p className="notice notice-error" role="alert">{errorText}</p>}
+    </form>
+  );
+}
+
+export default function JobsView({ email }: { email: string }) {
+  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
+  const [status, setStatus] = useState<DiscoveryStatus | null>(null);
+  const [filter, setFilter] = useState<Filter>("undecided");
+  const [query, setQuery] = useState("");
+  const [running, setRunning] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const [loadedJobs, loadedStatus] = await Promise.all([
+      apiJson<JobSummary[]>("/api/jobs"),
+      apiJson<DiscoveryStatus>("/api/discovery/status"),
+    ]);
+    setJobs(loadedJobs);
+    setStatus(loadedStatus);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await apiJson("/api/me/initialize", { method: "POST" });
+        if (active) await refresh();
+      } catch (err) {
+        if (active) setErrorText(err instanceof Error ? err.message : "Your jobs didn't load.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refresh]);
+
+  async function findJobs() {
+    setRunning(true);
+    setMessage(null);
+    setErrorText(null);
+    setNeedsSetup(false);
+    try {
+      const result = await apiJson<RunResult>("/api/discovery/run", { method: "POST" });
+      setMessage(describeRun(result));
+      setFilter("undecided");
+      await refresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 400) setNeedsSetup(true);
+      setErrorText(err instanceof Error ? err.message : "The search failed. Try again.");
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  async function decide(job: JobSummary, decision: JobDecision) {
+    setBusyId(job.id);
+    setErrorText(null);
+    try {
+      const updated = await apiJson<JobDetail>(`/api/jobs/${job.id}/decision`, {
+        method: "PATCH",
+        body: JSON.stringify({ decision }),
+      });
+      setJobs((list) =>
+        list ? list.map((j) => (j.id === job.id ? { ...j, decision: updated.decision } : j)) : list,
+      );
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "That didn't save. Try again.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const counts = useMemo(() => {
+    const result: Record<Filter, number> = {
+      undecided: 0,
+      saved: 0,
+      rejected: 0,
+      all: jobs?.length ?? 0,
+    };
+    for (const job of jobs ?? []) result[job.decision] += 1;
+    return result;
+  }, [jobs]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (jobs ?? []).filter(
+      (job) =>
+        (filter === "all" || job.decision === filter) &&
+        (!q || `${job.title} ${job.company} ${job.location ?? ""}`.toLowerCase().includes(q)),
+    );
+  }, [jobs, filter, query]);
+
+  const lastRun = status?.last_run ?? null;
+  const noSources = status !== null && status.sources.length === 0;
+  const hasAdzuna = jobs?.some((job) => job.source_kind === "adzuna") ?? false;
+
+  return (
+    <div className="shell">
+      <AppHeader email={email} />
+
+      <section className="page-head jobs-head">
+        <div>
+          <h1 className="display page-title">Jobs.</h1>
+          <p className="dash-sub">
+            {lastRun
+              ? `Last searched ${timeAgo(lastRun.started_at)}${
+                  lastRun.query_summary ? ` for ${lastRun.query_summary}` : ""
+                }.`
+              : "JobPilot hasn't searched for you yet."}
+          </p>
+        </div>
+        <button className="btn" type="button" onClick={findJobs} disabled={running || noSources}>
+          {running ? "Searching" : "Find jobs now"}
+        </button>
+      </section>
+
+      {running && (
+        <p className="dash-sub" role="status">
+          <span className="loading-dot" aria-hidden="true" />
+          Searching job sources. This takes a few seconds.
+        </p>
+      )}
+      {message && <p className="notice notice-ok" role="status">{message}</p>}
+      {errorText && (
+        <p className="notice notice-error" role="alert">
+          {errorText} {needsSetup && <Link href="/preferences">Open Preferences</Link>}
+        </p>
+      )}
+      {noSources && (
+        <p className="notice notice-error">No job sources are set up on the server yet.</p>
+      )}
+
+      <div className="jobs-toolbar">
+        <div className="tabs" role="tablist" aria-label="Filter jobs">
+          {FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              role="tab"
+              aria-selected={filter === f.value}
+              className="tab"
+              onClick={() => setFilter(f.value)}
+            >
+              {f.label}
+              <span className="tab-count">{counts[f.value]}</span>
+            </button>
+          ))}
+        </div>
+        <input
+          className="search"
+          type="search"
+          aria-label="Search jobs"
+          placeholder="Search title, company or city"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+
+      {jobs === null && !errorText && (
+        <p className="dash-sub" role="status">
+          <span className="loading-dot" aria-hidden="true" />
+          Loading your jobs
+        </p>
+      )}
+
+      {jobs !== null && visible.length === 0 && (
+        <div className="panel empty-state">
+          <p>{emptyMessage(filter, query, jobs.length)}</p>
+        </div>
+      )}
+
+      <ol className="job-list">
+        {visible.map((job, index) => (
+          <JobCard key={job.id} job={job} index={index} busy={busyId === job.id} onDecide={decide} />
+        ))}
+      </ol>
+
+      <details className="panel manual-add">
+        <summary>Found a job somewhere else? Add it yourself</summary>
+        <ManualJobForm
+          onAdded={async (job) => {
+            await refresh();
+            setFilter("undecided");
+            setMessage(
+              `"${job.title}" added.${
+                job.duplicate_of_job_id
+                  ? " It looks like a job you already have, so it's flagged as a possible duplicate."
+                  : ""
+              }`,
+            );
+          }}
+        />
+      </details>
+
+      {hasAdzuna && (
+        <p className="small attribution">
+          Some listings are provided by{" "}
+          <a href="https://www.adzuna.in" target="_blank" rel="noopener noreferrer">
+            Adzuna
+          </a>
+          .
+        </p>
+      )}
+    </div>
+  );
+}

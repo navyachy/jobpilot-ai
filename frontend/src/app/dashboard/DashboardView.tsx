@@ -1,184 +1,239 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type CSSProperties } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { apiFetch } from "@/lib/api";
-import { createClient } from "@/lib/supabase/client";
 import AppHeader from "@/components/AppHeader";
+import { ApiError, apiJson } from "@/lib/api";
+import { timeAgo } from "@/lib/format";
+import type { DiscoveryStatus, RunResult } from "@/lib/jobTypes";
 
 type Me = { user_id: string; account_state: string; full_name: string | null; timezone: string };
 type Summary = { jobs: Record<string, number>; applications: Record<string, number> };
 type LoadState =
-    | { status: "loading" }
-    | { status: "ready"; me: Me; summary: Summary }
-    | { status: "error"; message: string };
+  | { status: "loading" }
+  | { status: "ready"; me: Me; summary: Summary }
+  | { status: "error"; message: string };
+type SearchState =
+  | { kind: "idle" }
+  | { kind: "searching" }
+  | { kind: "found"; text: string }
+  | { kind: "problem"; text: string; setup: boolean };
 
 function greetingFor(hour: number): string {
-    if (hour < 5) return "Working late";
-    if (hour < 12) return "Good morning";
-    if (hour < 17) return "Good afternoon";
-    return "Good evening";
+  if (hour < 5) return "Working late";
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
 }
 
-async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await apiFetch(path, init);
-    if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+async function runAutomaticSearch(): Promise<SearchState> {
+  try {
+    const result = await apiJson<RunResult>("/api/discovery/run", { method: "POST" });
+    if (result.status === "failed") {
+      return {
+        kind: "problem",
+        text: "The automatic job search couldn't reach the job sources. Try Find jobs now on the Jobs page later.",
+        setup: false,
+      };
     }
-    return (await response.json()) as T;
+    return {
+      kind: "found",
+      text:
+        result.new > 0
+          ? `${result.new} new job${result.new === 1 ? "" : "s"} found for you.`
+          : "No new jobs since the last search.",
+    };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 429) return { kind: "idle" };
+    if (err instanceof ApiError && err.status === 400) {
+      return { kind: "problem", text: err.message, setup: true };
+    }
+    return {
+      kind: "problem",
+      text: "The automatic job search didn't finish. You can try again from the Jobs page.",
+      setup: false,
+    };
+  }
 }
 
 export default function DashboardView({ email }: { email: string }) {
-    const router = useRouter();
-    const [state, setState] = useState<LoadState>({ status: "loading" });
-    const [greeting, setGreeting] = useState("Welcome back");
+  const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [greeting, setGreeting] = useState("Welcome back");
+  const [search, setSearch] = useState<SearchState>({ kind: "idle" });
+  const [lastSearched, setLastSearched] = useState<string | null>(null);
+  const started = useRef(false);
 
-    useEffect(() => {
-        setGreeting(greetingFor(new Date().getHours()));
-        let active = true;
-        (async () => {
-            try {
-                const me = await getJson<Me>("/api/me/initialize", { method: "POST" });
-                const summary = await getJson<Summary>("/api/me/summary");
-                if (active) setState({ status: "ready", me, summary });
-            } catch (err) {
-                if (active) {
-                    setState({ status: "error", message: err instanceof Error ? err.message : "unknown error" });
-                }
-            }
-        })();
-        return () => {
-            active = false;
-        };
-    }, []);
+  useEffect(() => {
+    // Run once per page load (React runs effects twice in development).
+    if (started.current) return;
+    started.current = true;
+    setGreeting(greetingFor(new Date().getHours()));
+    (async () => {
+      try {
+        const me = await apiJson<Me>("/api/me/initialize", { method: "POST" });
+        const [summary, status] = await Promise.all([
+          apiJson<Summary>("/api/me/summary"),
+          apiJson<DiscoveryStatus>("/api/discovery/status"),
+        ]);
+        setState({ status: "ready", me, summary });
+        setLastSearched(status.last_run?.started_at ?? null);
 
-    async function signOut() {
-        await createClient().auth.signOut();
-        router.push("/login");
-        router.refresh();
-    }
+        if (status.due && status.sources.length > 0) {
+          setSearch({ kind: "searching" });
+          const outcome = await runAutomaticSearch();
+          setSearch(outcome);
+          if (outcome.kind === "found") {
+            setLastSearched(new Date().toISOString());
+            setState({ status: "ready", me, summary: await apiJson<Summary>("/api/me/summary") });
+          }
+        }
+      } catch (err) {
+        setState({ status: "error", message: err instanceof Error ? err.message : "unknown error" });
+      }
+    })();
+  }, []);
 
-    return (
-        <div className="shell">
-            <AppHeader email={email} />
+  return (
+    <div className="shell">
+      <AppHeader email={email} />
 
-            <section className="dash-head">
-                <h1 className="display dash-title">{greeting}.</h1>
-                <p className="dash-sub">Here is where your job search stands today.</p>
-            </section>
+      <section className="dash-head">
+        <h1 className="display dash-title">{greeting}.</h1>
+        <p className="dash-sub">
+          Here is where your job search stands today.
+          {lastSearched ? ` Last job search ${timeAgo(lastSearched)}.` : ""}
+        </p>
+      </section>
 
-            {state.status === "loading" && (
-                <p className="dash-sub" role="status">
-                    <span className="loading-dot" aria-hidden="true" />
-                    Loading your workspace
-                </p>
-            )}
+      {search.kind === "searching" && (
+        <p className="dash-sub" role="status">
+          <span className="loading-dot" aria-hidden="true" />
+          Searching for new jobs that match you
+        </p>
+      )}
+      {search.kind === "found" && (
+        <p className="notice notice-ok" role="status">
+          {search.text} <Link href="/jobs">Open Jobs</Link>
+        </p>
+      )}
+      {search.kind === "problem" && (
+        <p className="notice notice-error" role="alert">
+          {search.text} {search.setup && <Link href="/preferences">Open Preferences</Link>}
+        </p>
+      )}
 
-            {state.status === "error" && (
-                <p className="notice notice-error" role="alert">
-                    Your workspace didn&apos;t load ({state.message}). Reload the page. If it keeps
-                    happening, sign out and sign in again.
-                </p>
-            )}
+      {state.status === "loading" && (
+        <p className="dash-sub" role="status">
+          <span className="loading-dot" aria-hidden="true" />
+          Loading your workspace
+        </p>
+      )}
 
-            {state.status === "ready" && <Workspace me={state.me} summary={state.summary} />}
-        </div>
-    );
+      {state.status === "error" && (
+        <p className="notice notice-error" role="alert">
+          Your workspace didn&apos;t load ({state.message}). Reload the page. If it keeps
+          happening, sign out and sign in again.
+        </p>
+      )}
+
+      {state.status === "ready" && <Workspace me={state.me} summary={state.summary} />}
+    </div>
+  );
 }
 
 function Workspace({ me, summary }: { me: Me; summary: Summary }) {
-    const jobs = summary.jobs;
-    const apps = summary.applications;
-    const count = (value: number | undefined) => value ?? 0;
+  const jobs = summary.jobs;
+  const apps = summary.applications;
+  const count = (value: number | undefined) => value ?? 0;
 
-    const legs = [
-        { label: "Saved", value: count(jobs.saved) },
-        { label: "Preparing", value: count(apps.preparing) },
-        { label: "Applied", value: count(apps.applied) },
-        { label: "Interviewing", value: count(apps.assessment) + count(apps.interview) },
-        { label: "Offers", value: count(apps.offer) },
-    ];
-    const furthest = legs.reduce((last, leg, i) => (leg.value > 0 ? i : last), -1);
-    const isEmpty = legs.every((leg) => leg.value === 0) && count(jobs.undecided) === 0;
+  const legs = [
+    { label: "Saved", value: count(jobs.saved) },
+    { label: "Preparing", value: count(apps.preparing) },
+    { label: "Applied", value: count(apps.applied) },
+    { label: "Interviewing", value: count(apps.assessment) + count(apps.interview) },
+    { label: "Offers", value: count(apps.offer) },
+  ];
+  const furthest = legs.reduce((last, leg, i) => (leg.value > 0 ? i : last), -1);
+  const toReview = count(jobs.undecided);
+  const isEmpty = legs.every((leg) => leg.value === 0);
 
-    return (
-        <>
-            <section className="route-card" aria-labelledby="route-heading">
-                <h2 id="route-heading" className="display">Your route</h2>
-                <div className="legs-scroll">
-                    <ol className="legs">
-                        {legs.map((leg, i) => (
-                            <li
-                                key={leg.label}
-                                className={[
-                                    "leg",
-                                    leg.value > 0 ? "reached" : "empty",
-                                    i > 0 && i <= furthest ? "flown" : "",
-                                ].join(" ")}
-                                style={{ "--i": i } as CSSProperties}
-                            >
-                                <span className="leg-count">{leg.value}</span>
-                                <span className="leg-label">{leg.label}</span>
-                            </li>
-                        ))}
-                    </ol>
-                </div>
+  return (
+    <>
+      <section className="route-card" aria-labelledby="route-heading">
+        <h2 id="route-heading" className="display">Your route</h2>
+        <div className="legs-scroll">
+          <ol className="legs">
+            {legs.map((leg, i) => (
+              <li
+                key={leg.label}
+                className={[
+                  "leg",
+                  leg.value > 0 ? "reached" : "empty",
+                  i > 0 && i <= furthest ? "flown" : "",
+                ].join(" ")}
+                style={{ "--i": i } as CSSProperties}
+              >
+                <span className="leg-count">{leg.value}</span>
+                <span className="leg-label">{leg.label}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
 
-                {isEmpty && (
-                    <div className="route-empty">
-                        <p>
-                            Your route is empty. Add a job you are considering and JobPilot will check it
-                            against your preferences and plot your first waypoint. Job entry is the next
-                            feature being built.
-                        </p>
-                        <button className="btn" type="button" disabled>
-                            Add a job
-                        </button>
-                    </div>
-                )}
-            </section>
+        {isEmpty && (
+          <div className="route-empty">
+            <p>
+              {toReview > 0
+                ? `You have ${toReview} job${toReview === 1 ? "" : "s"} waiting for review. Save the ones you like to plot your first waypoint.`
+                : "Your route is empty. JobPilot finds jobs that match your profile and preferences; save the ones you like to plot your first waypoint."}
+            </p>
+            <Link className="btn" href="/jobs">
+              {toReview > 0 ? "Review jobs" : "Find jobs"}
+            </Link>
+          </div>
+        )}
+      </section>
 
-            <div className="dash-grid">
-                <section className="panel" aria-labelledby="other-heading">
-                    <h2 id="other-heading" className="display">Other jobs and applications</h2>
-                    <dl className="stats">
-                        <div className="stat">
-                            <dt>Waiting for your decision</dt>
-                            <dd>{count(jobs.undecided)}</dd>
-                        </div>
-                        <div className="stat">
-                            <dt>Jobs you passed on</dt>
-                            <dd>{count(jobs.rejected)}</dd>
-                        </div>
-                        <div className="stat">
-                            <dt>Closed applications</dt>
-                            <dd>{count(apps.rejected) + count(apps.withdrawn)}</dd>
-                        </div>
-                    </dl>
-                </section>
-
-                <section className="panel" aria-labelledby="workspace-heading">
-                    <h2 id="workspace-heading" className="display">Your workspace</h2>
-                    <ul className="facts">
-                        <li>
-                            <span>Account</span>
-                            <span className="status-pill">
-                                {me.account_state === "active" ? "Active" : me.account_state}
-                            </span>
-                        </li>
-                        <li>
-                            <span>Timezone</span>
-                            <span>{me.timezone}</span>
-                        </li>
-                        <li>
-                            <span>Visible to</span>
-                            <span>Only you</span>
-                        </li>
-                    </ul>
-                </section>
+      <div className="dash-grid">
+        <section className="panel" aria-labelledby="other-heading">
+          <h2 id="other-heading" className="display">Other jobs and applications</h2>
+          <dl className="stats">
+            <div className="stat">
+              <dt>Waiting for your decision</dt>
+              <dd>{toReview}</dd>
             </div>
-        </>
-    );
+            <div className="stat">
+              <dt>Jobs you passed on</dt>
+              <dd>{count(jobs.rejected)}</dd>
+            </div>
+            <div className="stat">
+              <dt>Closed applications</dt>
+              <dd>{count(apps.rejected) + count(apps.withdrawn)}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="panel" aria-labelledby="workspace-heading">
+          <h2 id="workspace-heading" className="display">Your workspace</h2>
+          <ul className="facts">
+            <li>
+              <span>Account</span>
+              <span className="status-pill">
+                {me.account_state === "active" ? "Active" : me.account_state}
+              </span>
+            </li>
+            <li>
+              <span>Timezone</span>
+              <span>{me.timezone}</span>
+            </li>
+            <li>
+              <span>Visible to</span>
+              <span>Only you</span>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </>
+  );
 }

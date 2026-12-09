@@ -64,3 +64,5 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+step.ps1
