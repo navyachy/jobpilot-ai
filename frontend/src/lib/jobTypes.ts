@@ -50,5 +50,6 @@ export type RunResult = {
   new: number;
   already_seen: number;
   excluded: number;
+  off_target: number;
   error: string | null;
 };

@@ -7,7 +7,7 @@ import pytest
 
 from app.api.routes import discovery as discovery_routes
 from app.modules import discovery
-from app.modules.discovery import build_plan, is_excluded
+from app.modules.discovery import build_plan, is_excluded, title_matches
 from app.sources.adzuna import AdzunaClient
 from app.sources.base import FoundJob, SourceUnavailable
 
@@ -16,7 +16,7 @@ ADZUNA_PAYLOAD = {"results": [
         "id": "4211", "title": "Data <strong>Analyst</strong>",
         "company": {"display_name": "Rentomojo"},
         "location": {"display_name": "Bangalore, Karnataka"},
-        "description": "Analyse rental data &amp; build <strong>dashboards</strong>…",
+        "description": "Analyse rental data &amp; build <strong>dashboards</strong>...",
         "redirect_url": "https://www.adzuna.in/land/ad/4211?se=x",
         "created": "2026-11-06T09:30:00Z",
         "salary_min": 600000, "salary_max": 900000, "salary_is_predicted": "0",
@@ -94,13 +94,14 @@ def test_adzuna_results_are_parsed_safely():
     jobs = client.search("data analyst", "Bengaluru")
 
     assert seen["path"] == "/v1/api/jobs/in/search/1"
+    assert seen["title_only"] == "data analyst"
     assert seen["sort_by"] == "date"
     assert seen["max_days_old"] == "14"
     assert seen["where"] == "Bengaluru"
 
     first, second = jobs
     assert first.title == "Data Analyst"
-    assert first.description == "Analyse rental data & build dashboards…"
+    assert first.description == "Analyse rental data & build dashboards..."
     assert (first.salary_min, first.salary_max, first.salary_currency) == (600000, 900000, "INR")
     assert first.posted_at == datetime(2026, 11, 6, 9, 30, tzinfo=timezone.utc)
     assert first.description_is_partial is True
@@ -144,11 +145,18 @@ def test_excluded_jobs_are_filtered_by_whole_words():
     assert not is_excluded(found("4", "Data Analyst", "Beta", description="Internal tools team"), plan)
 
 
+def test_title_matching_needs_every_search_word():
+    assert title_matches("Senior Data Analyst", "Data Analyst")
+    assert title_matches("Analyst, Global Data Management", "Data Analyst")
+    assert not title_matches("Structural Engineer", "Data Analyst")
+    assert not title_matches("Data Engineer", "Data Analyst")
+
+
 def test_discovery_adds_new_jobs_and_skips_seen_ones(api, new_user, use_source, monkeypatch):
     headers = ready_user(api, new_user)
     source = use_source(FakeSource([
         found("a1", "Data Analyst", "Rentomojo"),
-        found("a2", "BI Analyst", "GreedyGame"),
+        found("a2", "Senior Data Analyst", "GreedyGame"),
     ]))
 
     first = api.post("/api/discovery/run", headers=headers)
@@ -169,6 +177,18 @@ def test_discovery_adds_new_jobs_and_skips_seen_ones(api, new_user, use_source, 
     assert again["already_seen"] == 2
 
 
+def test_off_target_titles_are_not_saved(api, new_user, use_source):
+    headers = ready_user(api, new_user)
+    use_source(FakeSource([
+        found("a1", "Data Analyst", "Rentomojo"),
+        found("a2", "Structural Engineer", "Omterra"),
+    ]))
+    result = api.post("/api/discovery/run", headers=headers).json()
+    assert result["new"] == 1
+    assert result["off_target"] == 1
+    assert [j["title"] for j in api.get("/api/jobs", headers=headers).json()] == ["Data Analyst"]
+
+
 def test_same_role_from_another_source_is_flagged(api, new_user, use_source):
     headers = ready_user(api, new_user)
     manual = api.post("/api/jobs", headers=headers, json={
@@ -179,6 +199,27 @@ def test_same_role_from_another_source_is_flagged(api, new_user, use_source):
     assert api.post("/api/discovery/run", headers=headers).json()["new"] == 1
     discovered = [j for j in api.get("/api/jobs", headers=headers).json() if j["source_kind"] == "adzuna"]
     assert discovered[0]["duplicate_of_job_id"] == manual["id"]
+
+
+def test_clearing_unreviewed_keeps_saved_and_manual_jobs(api, new_user, use_source):
+    headers = ready_user(api, new_user)
+    api.post("/api/jobs", headers=headers, json={
+        "title": "Data Analyst", "company": "Manual Co", "description": "Added by hand.",
+    })
+    use_source(FakeSource([
+        found("a1", "Data Analyst", "Rentomojo"),
+        found("a2", "Senior Data Analyst", "GreedyGame"),
+    ]))
+    api.post("/api/discovery/run", headers=headers)
+    by_company = {j["company"]: j for j in api.get("/api/jobs", headers=headers).json()}
+    api.patch(f"/api/jobs/{by_company['GreedyGame']['id']}/decision",
+              headers=headers, json={"decision": "saved"})
+
+    result = api.post("/api/jobs/clear-unreviewed", headers=headers)
+    assert result.status_code == 200
+    assert result.json()["deleted"] == 1
+    remaining = sorted(j["company"] for j in api.get("/api/jobs", headers=headers).json())
+    assert remaining == ["GreedyGame", "Manual Co"]
 
 
 def test_discovery_needs_something_to_search_for(api, new_user, use_source):

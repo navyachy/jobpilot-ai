@@ -38,6 +38,7 @@ class RunResult(BaseModel):
     new: int
     already_seen: int
     excluded: int
+    off_target: int
     error: str | None
 
 

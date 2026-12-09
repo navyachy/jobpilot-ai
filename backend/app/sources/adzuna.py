@@ -38,7 +38,7 @@ def _money(value) -> float | None:
 
 
 class AdzunaClient:
-    """Searches Adzuna for recent jobs, newest first."""
+    """Searches Adzuna for recent jobs whose titles match, newest first."""
 
     kind = "adzuna"
 
@@ -64,7 +64,8 @@ class AdzunaClient:
         params = {
             "app_id": self._app_id,
             "app_key": self._app_key,
-            "what": what,
+            # Match the words in the job title, not anywhere in the listing.
+            "title_only": what,
             "results_per_page": self._results_per_page,
             "max_days_old": self._max_days_old,
             "sort_by": "date",

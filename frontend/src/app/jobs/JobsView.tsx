@@ -30,13 +30,18 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
 function describeRun(result: RunResult): string {
   if (result.status === "failed") {
     return `The job search couldn't finish (${result.error ?? "source unavailable"}). Try again later.`;
   }
-  const parts = [`Found ${result.found} job${result.found === 1 ? "" : "s"}`, `${result.new} new`];
+  const parts = [`Found ${plural(result.found, "matching job")}`, `${result.new} new`];
   if (result.already_seen) parts.push(`${result.already_seen} already in your list`);
   if (result.excluded) parts.push(`${result.excluded} hidden by your exclusions`);
+  if (result.off_target) parts.push(`${plural(result.off_target, "off-target result")} skipped`);
   const note =
     result.status === "partial" ? " Some searches didn't finish; the rest were saved." : "";
   return `${parts.join(", ")}.${note}`;
@@ -183,6 +188,7 @@ export default function JobsView({ email }: { email: string }) {
   const [filter, setFilter] = useState<Filter>("undecided");
   const [query, setQuery] = useState("");
   const [running, setRunning] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -230,6 +236,27 @@ export default function JobsView({ email }: { email: string }) {
     }
   }
 
+  async function clearUnreviewed() {
+    const ok = window.confirm(
+      "Remove all jobs in To review that JobPilot found for you? Saved and passed jobs, and jobs you added yourself, stay. Removed jobs can appear again in future searches if they still match.",
+    );
+    if (!ok) return;
+    setClearing(true);
+    setMessage(null);
+    setErrorText(null);
+    try {
+      const result = await apiJson<{ deleted: number }>("/api/jobs/clear-unreviewed", {
+        method: "POST",
+      });
+      setMessage(`${plural(result.deleted, "unreviewed job")} removed.`);
+      await refresh();
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "Clearing failed. Try again.");
+    } finally {
+      setClearing(false);
+    }
+  }
+
   async function decide(job: JobSummary, decision: JobDecision) {
     setBusyId(job.id);
     setErrorText(null);
@@ -271,6 +298,7 @@ export default function JobsView({ email }: { email: string }) {
   const lastRun = status?.last_run ?? null;
   const noSources = status !== null && status.sources.length === 0;
   const hasAdzuna = jobs?.some((job) => job.source_kind === "adzuna") ?? false;
+  const canClear = (jobs ?? []).some((j) => j.decision === "undecided" && j.source_kind !== "manual");
 
   return (
     <div className="shell">
@@ -324,14 +352,21 @@ export default function JobsView({ email }: { email: string }) {
             </button>
           ))}
         </div>
-        <input
-          className="search"
-          type="search"
-          aria-label="Search jobs"
-          placeholder="Search title, company or city"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="row">
+          {filter === "undecided" && canClear && (
+            <button className="text-button" type="button" disabled={clearing} onClick={clearUnreviewed}>
+              {clearing ? "Clearing" : "Clear unreviewed"}
+            </button>
+          )}
+          <input
+            className="search"
+            type="search"
+            aria-label="Search jobs"
+            placeholder="Search title, company or city"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
       </div>
 
       {jobs === null && !errorText && (

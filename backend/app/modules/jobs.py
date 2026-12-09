@@ -1,4 +1,4 @@
-"""Manual job records: creation with duplicate flagging, decisions, deletion."""
+"""Job records: creation with duplicate flagging, decisions, deletion."""
 
 import re
 from typing import Literal
@@ -153,3 +153,18 @@ def delete_job(
         params,
     ).scalar_one_or_none()
     return "deleted" if deleted else "not_found"
+
+
+def clear_unreviewed(conn: Connection, user_id: UUID) -> int:
+    """Delete discovered jobs the user hasn't acted on.
+
+    Keeps saved and passed jobs, jobs the user added, and any job with an application.
+    """
+    return conn.execute(
+        text(
+            "DELETE FROM jobpilot.jobs j WHERE j.user_id = :u AND j.decision = 'undecided' "
+            "AND j.source_kind <> 'manual' AND NOT EXISTS ("
+            "SELECT 1 FROM jobpilot.applications a WHERE a.user_id = j.user_id AND a.job_id = j.id)"
+        ),
+        {"u": user_id},
+    ).rowcount

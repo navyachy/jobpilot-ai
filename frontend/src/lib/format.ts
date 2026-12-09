@@ -14,6 +14,8 @@ export function timeAgo(iso: string | null): string | null {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return null;
   const minutes = Math.round((Date.now() - then) / 60000);
+  // Some sources report times a few hours ahead; treat those as today.
+  if (minutes < 0) return "today";
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.round(minutes / 60);

@@ -1,4 +1,4 @@
-"""Manual job entry and job decisions."""
+"""Job entry, decisions, and clean-up."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -97,6 +97,10 @@ class JobDetail(JobSummary):
     updated_at: datetime
 
 
+class ClearResult(BaseModel):
+    deleted: int
+
+
 def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, detail="Job not found")
 
@@ -112,6 +116,13 @@ def create_job(body: JobCreate, user_id: UUID = Depends(get_current_user_id)):
 def list_jobs(decision: Decision | None = None, user_id: UUID = Depends(get_current_user_id)):
     with active_user_transaction(user_id) as conn:
         return job_service.list_jobs(conn, user_id, decision)
+
+
+@router.post("/clear-unreviewed", response_model=ClearResult)
+def clear_unreviewed(user_id: UUID = Depends(get_current_user_id)):
+    """Remove discovered jobs not yet reviewed. Saved, passed and manual jobs stay."""
+    with active_user_transaction(user_id) as conn:
+        return {"deleted": job_service.clear_unreviewed(conn, user_id)}
 
 
 @router.get("/{job_id}", response_model=JobDetail)

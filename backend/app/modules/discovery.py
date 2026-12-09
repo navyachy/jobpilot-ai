@@ -89,6 +89,13 @@ def build_plan(row: dict) -> SearchPlan:
     )
 
 
+def title_matches(title: str, query: str) -> bool:
+    """Every meaningful word of the search must appear in the job title."""
+    words = [w for w in normalize_text(query).split() if len(w) > 2]
+    haystack = normalize_text(title)
+    return all(word in haystack for word in words)
+
+
 def _has_phrase(haystack: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(phrase.lower())}(?!\w)", haystack) is not None
 
@@ -196,15 +203,21 @@ def run_discovery(user_id: UUID, sources: list[JobSource]) -> dict:
         ).scalar_one()
 
     found: dict[tuple[str, str], FoundJob] = {}
+    off_target: set[tuple[str, str]] = set()
     errors: list[str] = []
     for source in sources:
         for what, where in plan.queries:
             try:
                 for job in source.search(what, where):
-                    found.setdefault((job.source_kind, job.external_id), job)
+                    key = (job.source_kind, job.external_id)
+                    if title_matches(job.title, what):
+                        found.setdefault(key, job)
+                    else:
+                        off_target.add(key)
             except SourceUnavailable as exc:
                 errors.append(str(exc))
 
+    off_target -= set(found)
     candidates = [job for job in found.values() if not is_excluded(job, plan)]
     attempts = len(sources) * len(plan.queries)
     status = "failed" if len(errors) == attempts else "partial" if errors else "succeeded"
@@ -227,6 +240,7 @@ def run_discovery(user_id: UUID, sources: list[JobSource]) -> dict:
         "new": new_count,
         "already_seen": seen_count,
         "excluded": len(found) - len(candidates),
+        "off_target": len(off_target),
         "error": error,
     }
 
