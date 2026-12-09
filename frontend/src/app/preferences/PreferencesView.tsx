@@ -229,8 +229,7 @@ export default function PreferencesView({ email }: { email: string }) {
                             </div>
                         </div>
                         <p className="small">
-                            {hint ?? "Leave empty if you don't want to filter by salary."} Jobs that don&apos;t
-                            state a salary are never hidden for that reason alone.
+                            {hint ? `${hint}.` : "Leave empty if you don't want to filter by salary."} Jobs that don&apos;t                            state a salary are never hidden for that reason alone.
                         </p>
                     </section>
 
