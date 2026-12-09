@@ -151,7 +151,14 @@ export default function DashboardView({ email }: { email: string }) {
         </p>
       )}
 
-      {state.status === "error" && (
+      {state.status === "error" && state.message.includes("private beta") && (
+        <section className="panel" style={{ marginTop: "1.5rem" }}>
+          <h2 className="display">Thanks for your interest.</h2>
+          <p>{state.message}</p>
+        </section>
+      )}
+
+      {state.status === "error" && !state.message.includes("private beta") && (
         <p className="notice notice-error" role="alert">
           Your workspace didn&apos;t load ({state.message}). Reload the page. If it keeps
           happening, sign out and sign in again.

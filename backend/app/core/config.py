@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str = "authenticated"
 
+    # Private beta: comma-separated emails allowed in. Empty means anyone signed in.
+    beta_allowed_emails: str = ""
+
     # AI provider: "mock" (default, offline) or "gemini".
     ai_provider: str = "mock"
     gemini_api_key: SecretStr | None = None

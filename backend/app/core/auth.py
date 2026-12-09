@@ -1,4 +1,4 @@
-"""Supabase access-token verification (decision A-19).
+"""Supabase access-token verification (decision A-19) and the private beta allowlist.
 
 Tokens are verified with the project's public ES256 keys from JWKS.
 No signing secret is stored in the backend.
@@ -16,6 +16,7 @@ from app.core.config import get_settings
 
 ALLOWED_ALGORITHMS = ["ES256"]
 REQUIRED_CLAIMS = ["exp", "iat", "sub", "aud", "iss", "role"]
+BETA_MESSAGE = "JobPilot is in private beta. Ask the JobPilot team to add your email address."
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -34,8 +35,8 @@ def get_jwks_client() -> jwt.PyJWKClient:
     return jwt.PyJWKClient(jwks_url, cache_jwk_set=True, lifespan=600, timeout=10)
 
 
-def verify_access_token(token: str) -> UUID:
-    """Verify a Supabase access token and return the user's ID."""
+def verify_claims(token: str) -> dict:
+    """Verify a Supabase access token and return its claims."""
     settings = get_settings()
     if not settings.supabase_jwt_issuer:
         raise RuntimeError("SUPABASE_JWT_ISSUER is not configured")
@@ -58,15 +59,26 @@ def verify_access_token(token: str) -> UUID:
     if claims.get("role") != "authenticated" or claims.get("is_anonymous") is True:
         raise AuthError("not an authenticated user")
     try:
-        return UUID(str(claims["sub"]))
+        UUID(str(claims["sub"]))
     except ValueError as exc:
         raise AuthError("invalid subject") from exc
+    return claims
+
+
+def verify_access_token(token: str) -> UUID:
+    """Verify a Supabase access token and return the user's ID."""
+    return UUID(str(verify_claims(token)["sub"]))
+
+
+def _allowed_emails() -> set[str]:
+    raw = get_settings().beta_allowed_emails or ""
+    return {email.strip().lower() for email in raw.split(",") if email.strip()}
 
 
 def get_current_user_id(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> UUID:
-    """FastAPI dependency: the verified user ID, or HTTP 401."""
+    """FastAPI dependency: the verified user ID, 401 if not signed in, 403 if not invited."""
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Not authenticated",
@@ -75,7 +87,7 @@ def get_current_user_id(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise unauthorized
     try:
-        return verify_access_token(credentials.credentials)
+        claims = verify_claims(credentials.credentials)
     except AuthError:
         raise unauthorized from None
     except PyJWKClientConnectionError:
@@ -83,3 +95,8 @@ def get_current_user_id(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication service unavailable",
         ) from None
+
+    allowed = _allowed_emails()
+    if allowed and str(claims.get("email") or "").strip().lower() not in allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=BETA_MESSAGE)
+    return UUID(str(claims["sub"]))

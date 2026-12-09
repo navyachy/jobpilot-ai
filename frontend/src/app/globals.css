@@ -1192,3 +1192,10 @@ input[type="checkbox"] {
 }
 .draft-field textarea.tall { min-height: 18rem; }
 .draft-field textarea:focus { outline: none; border-color: var(--magenta); box-shadow: 0 0 0 3px rgba(168, 21, 95, 0.18); }
+/* ---------- Wake notice ---------- */
+.wake-notice {
+  position: fixed; left: 50%; bottom: 1.25rem; z-index: 50; transform: translateX(-50%);
+  max-width: calc(100% - 2rem); padding: 0.75rem 1.1rem; border-radius: 999px;
+  background: var(--ink); color: var(--paper); font-size: 0.95rem;
+  box-shadow: 0 8px 24px rgba(20, 33, 61, 0.25);
+}

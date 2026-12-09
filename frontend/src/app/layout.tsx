@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Archivo } from "next/font/google";
 import type { ReactNode } from "react";
 
+import WakeNotice from "@/components/WakeNotice";
+
 import "./globals.css";
 
 const archivo = Archivo({
@@ -19,7 +21,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={archivo.variable}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <WakeNotice />
+      </body>
     </html>
   );
 }

@@ -142,3 +142,19 @@ def test_me_endpoints(monkeypatch):
     response = client.post("/api/me/initialize", headers=headers)
     assert response.status_code == 200
     assert response.json()["account_state"] == "active"
+
+def test_beta_allowlist_blocks_uninvited_emails(monkeypatch):
+    from fastapi import HTTPException
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    monkeypatch.setattr(settings, "beta_allowed_emails", "Tester@Example.com, other@example.com")
+
+    def creds(token):
+        return HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+
+    assert auth.get_current_user_id(creds(make_token(email=" tester@example.com")))
+    for token in (make_token(email="stranger@example.com"), make_token()):
+        with pytest.raises(HTTPException) as exc:
+            auth.get_current_user_id(creds(token))
+        assert exc.value.status_code == 403
+        assert "private beta" in exc.value.detail
