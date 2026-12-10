@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import { useEffect, useState, type FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
@@ -63,7 +65,7 @@ export default function PreferencesView({ email }: { email: string }) {
         let active = true;
         (async () => {
             try {
-                await apiJson("/api/me/initialize", { method: "POST" });
+                await ensureInitialized();
                 const loaded = await apiJson<Preferences>("/api/preferences");
                 if (active) show(loaded);
             } catch (err) {
@@ -261,7 +263,7 @@ export default function PreferencesView({ email }: { email: string }) {
                     <section className="panel" aria-labelledby="matching-heading">
                         <div className="card-head">
                             <h2 id="matching-heading" className="display">Matching</h2>
-                            <span className="badge">Used by job matching, coming next</span>
+                            <span className="badge">Only the experience setting is used so far</span>
                         </div>
                         <label className="field">
                             <span>Minimum match quality: {prefs.min_match_threshold}%</span>

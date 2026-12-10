@@ -1,16 +1,13 @@
 import { redirect } from "next/navigation";
 
-import { createClient } from "@/lib/supabase/server";
+import { currentEmail } from "@/lib/supabase/server";
 
 import ApplicationsView from "./ApplicationsView";
 
-export default async function ApplicationsPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
+export default async function Page() {
+  const email = await currentEmail();
+  if (email === null) {
     redirect("/login");
   }
-  return <ApplicationsView email={user.email ?? ""} />;
+  return <ApplicationsView email={email} />;
 }

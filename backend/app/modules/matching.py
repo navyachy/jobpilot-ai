@@ -93,7 +93,9 @@ PREFERENCE_COLUMNS = (
 _UPSERT_ELIGIBILITY = text(
     "INSERT INTO jobpilot.job_assessments (user_id, job_id, eligibility, eligibility_reasons, "
     "eligibility_notes, eligibility_inputs) "
-    "VALUES (:u, :j, :e, CAST(:r AS jsonb), CAST(:n AS jsonb), :v) "
+    "SELECT :u, r.job_id, r.eligibility, r.reasons, r.notes, :v "
+    "FROM jsonb_to_recordset(CAST(:rows AS jsonb)) "
+    "AS r(job_id uuid, eligibility text, reasons jsonb, notes jsonb) "
     "ON CONFLICT (user_id, job_id) DO UPDATE SET eligibility = EXCLUDED.eligibility, "
     "eligibility_reasons = EXCLUDED.eligibility_reasons, "
     "eligibility_notes = EXCLUDED.eligibility_notes, "
@@ -290,15 +292,18 @@ def _refresh_eligibility(conn: Connection, user_id: UUID, ctx: _Context) -> int:
         ),
         {"u": user_id, "v": ctx.eligibility_inputs},
     ).mappings().all()
+    batch = []
     for row in rows:
         result = check_eligibility(dict(row), ctx.prefs, ctx.profile["years_experience"])
+        batch.append({
+            "job_id": str(row["id"]),
+            "eligibility": "eligible" if result.eligible else "ineligible",
+            "reasons": result.reasons,
+            "notes": result.notes,
+        })
+    if batch:
         conn.execute(_UPSERT_ELIGIBILITY, {
-            "u": user_id,
-            "j": row["id"],
-            "e": "eligible" if result.eligible else "ineligible",
-            "r": json.dumps(result.reasons),
-            "n": json.dumps(result.notes),
-            "v": ctx.eligibility_inputs,
+            "u": user_id, "rows": json.dumps(batch), "v": ctx.eligibility_inputs,
         })
     return len(rows)
 

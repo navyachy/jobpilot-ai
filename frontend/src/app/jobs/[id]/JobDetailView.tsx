@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -179,7 +181,7 @@ export default function JobDetailView({ email, jobId }: { email: string; jobId: 
     let active = true;
     (async () => {
       try {
-        await apiJson("/api/me/initialize", { method: "POST" });
+        await ensureInitialized();
         const loaded = await apiJson<JobDetail>(path);
         if (active) setJob(loaded);
       } catch (err) {

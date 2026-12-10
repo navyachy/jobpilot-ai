@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -59,7 +61,7 @@ export default function ApplicationDetailView({
     let active = true;
     (async () => {
       try {
-        await apiJson("/api/me/initialize", { method: "POST" });
+        await ensureInitialized();
         const loaded = await apiJson<ApplicationDetail>(path);
         if (active) show(loaded);
       } catch (err) {

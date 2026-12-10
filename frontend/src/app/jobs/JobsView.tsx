@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import Link from "next/link";
 import {
   useCallback,
@@ -59,6 +61,12 @@ function plural(count: number, word: string): string {
 function describeRun(result: RunResult): string {
   if (result.status === "failed") {
     return `The job search couldn't finish (${result.error ?? "source unavailable"}). Try again later.`;
+  }
+  if (result.found === 0) {
+    const skipped = result.off_target
+      ? ` ${plural(result.off_target, "result")} didn't match your titles.`
+      : "";
+    return `No matching jobs found this time.${skipped} Try adding similar titles in Preferences (for example "Administration Manager" alongside "Admin Head"), or more cities.`;
   }
   const parts = [`Found ${plural(result.found, "matching job")}`, `${result.new} new`];
   if (result.already_seen) parts.push(`${result.already_seen} already in your list`);
@@ -276,7 +284,7 @@ export default function JobsView({ email }: { email: string }) {
     let active = true;
     (async () => {
       try {
-        await apiJson("/api/me/initialize", { method: "POST" });
+        await ensureInitialized();
         if (!active) return;
         await refresh();
         void match();

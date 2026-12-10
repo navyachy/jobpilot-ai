@@ -6,12 +6,14 @@ from datetime import datetime
 
 import httpx
 
+from app.modules.titles import expand_query
 from app.sources.base import FoundJob, SourceUnavailable
 
 _TAGS = re.compile(r"<[^>]+>")
 _SPACES = re.compile(r"\s+")
 _SAFE_URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 CURRENCIES = {"in": "INR", "gb": "GBP", "us": "USD", "sg": "SGD", "au": "AUD", "ca": "CAD"}
+BROAD_DAYS = 30
 
 
 def _clean(value, limit: int) -> str:
@@ -38,7 +40,7 @@ def _money(value) -> float | None:
 
 
 class AdzunaClient:
-    """Searches Adzuna for recent jobs whose titles match, newest first."""
+    """Searches Adzuna for recent jobs, newest first."""
 
     kind = "adzuna"
 
@@ -61,13 +63,20 @@ class AdzunaClient:
         self._results_per_page = results_per_page
 
     def search(self, what: str, where: str | None) -> list[FoundJob]:
+        """Precise search: the words must be in the job title."""
+        return self._search({"title_only": what}, where, self._max_days_old)
+
+    def search_broad(self, what: str, where: str | None) -> list[FoundJob]:
+        """Broader search (keywords anywhere, last 30 days), used when results are thin."""
+        return self._search({"what": expand_query(what)}, where, BROAD_DAYS)
+
+    def _search(self, query: dict, where: str | None, days: int) -> list[FoundJob]:
         params = {
             "app_id": self._app_id,
             "app_key": self._app_key,
-            # Match the words in the job title, not anywhere in the listing.
-            "title_only": what,
+            **query,
             "results_per_page": self._results_per_page,
-            "max_days_old": self._max_days_old,
+            "max_days_old": days,
             "sort_by": "date",
             "content-type": "application/json",
         }

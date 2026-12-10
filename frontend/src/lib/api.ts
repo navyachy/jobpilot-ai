@@ -90,3 +90,19 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
   }
   return (await response.json()) as T;
 }
+// ---- Account initialisation, once per signed-in user per visit ----
+const initialisations = new Map<string, Promise<unknown>>();
+
+export async function ensureInitialized(): Promise<unknown> {
+  const { data } = await createClient().auth.getSession();
+  const userId = data.session?.user.id ?? "anonymous";
+  let pending = initialisations.get(userId);
+  if (!pending) {
+    pending = apiJson<unknown>("/api/me/initialize", { method: "POST" }).catch((err) => {
+      initialisations.delete(userId);
+      throw err;
+    });
+    initialisations.set(userId, pending);
+  }
+  return pending;
+}

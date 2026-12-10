@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
@@ -72,7 +74,7 @@ export default function DashboardView({ email }: { email: string }) {
     setGreeting(greetingFor(new Date().getHours()));
     (async () => {
       try {
-        const me = await apiJson<Me>("/api/me/initialize", { method: "POST" });
+        const me = (await ensureInitialized()) as Me;
         const [summary, status, due] = await Promise.all([
           apiJson<Summary>("/api/me/summary"),
           apiJson<DiscoveryStatus>("/api/discovery/status"),

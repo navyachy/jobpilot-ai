@@ -4,32 +4,41 @@ Searches run as the signed-in user, under the same per-user database rules
 as everything else. Job sources are called outside database transactions.
 """
 
+import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, text
 
 from app.modules.accounts import active_user_transaction
 from app.modules.jobs import normalize_company, normalize_text, normalize_url
+from app.modules.titles import title_matches
 from app.sources.base import FoundJob, JobSource, SourceUnavailable
 
-COOLDOWN = timedelta(minutes=10)
-MAX_TITLES = 3
+COOLDOWN = timedelta(minutes=2)
+MAX_TITLES = 4
 MAX_LOCATIONS = 2
-MAX_QUERIES = 4
+MAX_QUERIES = 6
+BROAD_THRESHOLD = 5  # fewer precise matches than this triggers a broader search
 _OLDEST = datetime.min.replace(tzinfo=timezone.utc)
 
 _INSERT_FOUND = text(
-    "INSERT INTO jobpilot.jobs (user_id, title, company, location, work_mode, salary_min, "
+    "INSERT INTO jobpilot.jobs (id, user_id, title, company, location, work_mode, salary_min, "
     "salary_max, salary_currency, salary_period, description, source_url, source_name, "
     "duplicate_of_job_id, source_kind, external_id, posted_at, discovered_at, "
     "description_is_partial) "
-    "VALUES (:user_id, :title, :company, :location, :work_mode, :salary_min, :salary_max, "
-    ":salary_currency, :salary_period, :description, :source_url, :source_name, "
-    ":duplicate_of_job_id, :source_kind, :external_id, :posted_at, now(), "
-    ":description_is_partial) "
+    "SELECT r.id, :u, r.title, r.company, r.location, r.work_mode, r.salary_min, r.salary_max, "
+    "r.salary_currency, r.salary_period, r.description, r.source_url, r.source_name, "
+    "r.duplicate_of_job_id, r.source_kind, r.external_id, r.posted_at, now(), "
+    "r.description_is_partial "
+    "FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(id uuid, title text, company text, "
+    "location text, work_mode text, salary_min numeric, salary_max numeric, "
+    "salary_currency text, salary_period text, description text, source_url text, "
+    "source_name text, duplicate_of_job_id uuid, source_kind text, external_id text, "
+    "posted_at timestamptz, description_is_partial boolean) "
     "ON CONFLICT (user_id, source_kind, external_id) WHERE external_id IS NOT NULL "
     "DO NOTHING RETURNING id"
 )
@@ -40,7 +49,7 @@ class DiscoveryNotReady(Exception):
 
 
 class DiscoveryBusy(Exception):
-    """A search ran moments ago. The message is safe to show the user."""
+    """The same search ran moments ago. The message is safe to show the user."""
 
 
 @dataclass
@@ -49,6 +58,10 @@ class SearchPlan:
     excluded_titles: list[str] = field(default_factory=list)
     excluded_companies: list[str] = field(default_factory=list)
     excluded_keywords: list[str] = field(default_factory=list)
+
+    @property
+    def summary(self) -> str:
+        return "; ".join(f"{w} in {l}" if l else w for w, l in self.queries)[:500]
 
 
 def _unique(values) -> list[str]:
@@ -89,13 +102,6 @@ def build_plan(row: dict) -> SearchPlan:
     )
 
 
-def title_matches(title: str, query: str) -> bool:
-    """Every meaningful word of the search must appear in the job title."""
-    words = [w for w in normalize_text(query).split() if len(w) > 2]
-    haystack = normalize_text(title)
-    return all(word in haystack for word in words)
-
-
 def _has_phrase(haystack: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(phrase.lower())}(?!\w)", haystack) is not None
 
@@ -126,24 +132,36 @@ def load_plan(conn: Connection, user_id: UUID) -> SearchPlan:
     return build_plan(dict(row))
 
 
-def _check_not_busy(conn: Connection, user_id: UUID) -> None:
-    seconds_left = conn.execute(
+def _check_not_busy(conn: Connection, user_id: UUID, summary: str) -> None:
+    """Only the same search is rate-limited; a changed search can run straight away."""
+    last = conn.execute(
         text(
-            "SELECT EXTRACT(EPOCH FROM (max(started_at) + CAST(:cooldown AS interval) - now())) "
-            "FROM jobpilot.discovery_runs WHERE user_id = :u"
+            "SELECT query_summary, EXTRACT(EPOCH FROM (started_at + CAST(:cooldown AS interval) "
+            "- now())) AS seconds_left FROM jobpilot.discovery_runs WHERE user_id = :u "
+            "ORDER BY started_at DESC, id LIMIT 1"
         ),
         {"u": user_id, "cooldown": f"{int(COOLDOWN.total_seconds())} seconds"},
-    ).scalar_one()
-    if seconds_left is not None and float(seconds_left) > 0:
-        minutes = max(1, -(-int(float(seconds_left)) // 60))
+    ).mappings().one_or_none()
+    if last is None or last["query_summary"] != summary:
+        return
+    seconds_left = float(last["seconds_left"] or 0)
+    if seconds_left > 0:
+        minutes = max(1, math.ceil(seconds_left / 60))
         raise DiscoveryBusy(
-            f"JobPilot searched moments ago. You can search again in "
-            f"{minutes} minute{'' if minutes == 1 else 's'}."
+            f"JobPilot ran this same search moments ago. You can run it again in "
+            f"{minutes} minute{'' if minutes == 1 else 's'}, or change your titles or cities "
+            "to search now."
         )
 
 
+def _json_row(job: FoundJob) -> dict:
+    row = asdict(job)
+    row["posted_at"] = job.posted_at.isoformat() if job.posted_at else None
+    return row
+
+
 def _save_jobs(conn: Connection, user_id: UUID, candidates: list[FoundJob]) -> tuple[int, int]:
-    """Insert new listings; skip ones already seen; flag likely duplicates."""
+    """Insert new listings in one statement; skip ones already seen; flag likely duplicates."""
     existing = conn.execute(
         text(
             "SELECT id, title, company, location, source_url, source_kind, external_id "
@@ -169,7 +187,8 @@ def _save_jobs(conn: Connection, user_id: UUID, candidates: list[FoundJob]) -> t
     for row in existing:
         remember(row.id, row.title, row.company, row.location, row.source_url)
 
-    new_count = seen_count = 0
+    rows = []
+    seen_count = 0
     for job in sorted(candidates, key=lambda j: j.posted_at or _OLDEST):
         if (job.source_kind, job.external_id) in seen_external:
             seen_count += 1
@@ -180,16 +199,31 @@ def _save_jobs(conn: Connection, user_id: UUID, candidates: list[FoundJob]) -> t
             or (by_role_and_place.get((*role, normalize_text(job.location))) if job.location else None)
             or by_role_only.get(role)
         )
-        job_id = conn.execute(
-            _INSERT_FOUND, {**asdict(job), "user_id": user_id, "duplicate_of_job_id": duplicate_of}
-        ).scalar_one_or_none()
-        if job_id is None:
-            seen_count += 1
-            continue
-        new_count += 1
+        job_id = uuid4()
+        rows.append({
+            **_json_row(job),
+            "id": str(job_id),
+            "duplicate_of_job_id": str(duplicate_of) if duplicate_of else None,
+        })
         seen_external.add((job.source_kind, job.external_id))
         remember(job_id, job.title, job.company, job.location, job.source_url)
-    return new_count, seen_count
+
+    if not rows:
+        return 0, seen_count
+    inserted = conn.execute(_INSERT_FOUND, {"u": user_id, "rows": json.dumps(rows)}).scalars().all()
+    return len(inserted), seen_count + (len(rows) - len(inserted))
+
+
+def _collect(jobs: list[FoundJob], query: str, found: dict, off_target: set) -> int:
+    matched = 0
+    for job in jobs:
+        key = (job.source_kind, job.external_id)
+        if title_matches(job.title, query):
+            found.setdefault(key, job)
+            matched += 1
+        else:
+            off_target.add(key)
+    return matched
 
 
 def run_discovery(user_id: UUID, sources: list[JobSource]) -> dict:
@@ -197,34 +231,37 @@ def run_discovery(user_id: UUID, sources: list[JobSource]) -> dict:
         raise DiscoveryNotReady("No job sources are set up yet.")
 
     with active_user_transaction(user_id) as conn:
-        _check_not_busy(conn, user_id)
         plan = load_plan(conn, user_id)
-        summary = "; ".join(f"{what} in {where}" if where else what for what, where in plan.queries)
+        _check_not_busy(conn, user_id, plan.summary)
         run_id = conn.execute(
             text("INSERT INTO jobpilot.discovery_runs (user_id, query_summary) "
                  "VALUES (:u, :q) RETURNING id"),
-            {"u": user_id, "q": summary[:500]},
+            {"u": user_id, "q": plan.summary},
         ).scalar_one()
 
     found: dict[tuple[str, str], FoundJob] = {}
     off_target: set[tuple[str, str]] = set()
     errors: list[str] = []
+    failed_searches = 0
     for source in sources:
+        broad = getattr(source, "search_broad", None)
         for what, where in plan.queries:
             try:
-                for job in source.search(what, where):
-                    key = (job.source_kind, job.external_id)
-                    if title_matches(job.title, what):
-                        found.setdefault(key, job)
-                    else:
-                        off_target.add(key)
+                matched = _collect(source.search(what, where), what, found, off_target)
             except SourceUnavailable as exc:
                 errors.append(str(exc))
+                failed_searches += 1
+                continue
+            if broad is not None and matched < BROAD_THRESHOLD:
+                try:
+                    _collect(broad(what, where), what, found, off_target)
+                except SourceUnavailable as exc:
+                    errors.append(str(exc))
 
     off_target -= set(found)
     candidates = [job for job in found.values() if not is_excluded(job, plan)]
     attempts = len(sources) * len(plan.queries)
-    status = "failed" if len(errors) == attempts else "partial" if errors else "succeeded"
+    status = "failed" if failed_searches == attempts else "partial" if errors else "succeeded"
     error = "; ".join(dict.fromkeys(errors))[:500] or None
 
     with active_user_transaction(user_id) as conn:

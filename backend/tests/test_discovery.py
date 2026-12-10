@@ -65,6 +65,17 @@ class FakeSource:
         return list(self.jobs)
 
 
+class BroadSource(FakeSource):
+    def __init__(self, broad_jobs):
+        super().__init__([])
+        self.broad_jobs = broad_jobs
+        self.broad_calls = []
+
+    def search_broad(self, what, where):
+        self.broad_calls.append((what, where))
+        return list(self.broad_jobs)
+
+
 @pytest.fixture
 def use_source(monkeypatch):
     def _use(source):
@@ -114,6 +125,20 @@ def test_adzuna_results_are_parsed_safely():
     assert second.salary_min is None  # predicted salaries are not shown
 
 
+def test_adzuna_broad_search_uses_expanded_words_and_30_days():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        return httpx.Response(200, json={"results": []})
+
+    client = AdzunaClient("id", "key", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client.search_broad("Admin Head", "Pune")
+    assert seen["what"] == "administration head"
+    assert seen["max_days_old"] == "30"
+    assert "title_only" not in seen
+
+
 def test_adzuna_outage_raises_source_unavailable():
     client = AdzunaClient(
         "id", "key", client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
@@ -152,6 +177,12 @@ def test_title_matching_needs_every_search_word():
     assert not title_matches("Data Engineer", "Data Analyst")
 
 
+def test_title_variants_count_as_the_same_title():
+    assert title_matches("Head - Administration", "Admin Head")
+    assert title_matches("Sr. Data Analysts", "Senior Data Analyst")
+    assert not title_matches("Data Analytics Lead", "Data Analyst")
+
+
 def test_discovery_adds_new_jobs_and_skips_seen_ones(api, new_user, use_source, monkeypatch):
     headers = ready_user(api, new_user)
     source = use_source(FakeSource([
@@ -169,12 +200,35 @@ def test_discovery_adds_new_jobs_and_skips_seen_ones(api, new_user, use_source, 
     assert len(jobs) == 2
     assert {j["source_kind"] for j in jobs} == {"adzuna"}
 
-    assert api.post("/api/discovery/run", headers=headers).status_code == 429  # too soon
+    assert api.post("/api/discovery/run", headers=headers).status_code == 429  # same search, too soon
 
     monkeypatch.setattr(discovery, "COOLDOWN", timedelta(0))
     again = api.post("/api/discovery/run", headers=headers).json()
     assert again["new"] == 0
     assert again["already_seen"] == 2
+
+
+def test_changed_search_skips_the_wait(api, new_user, use_source):
+    headers = ready_user(api, new_user)
+    use_source(FakeSource([found("a1", "Data Analyst", "Rentomojo")]))
+    assert api.post("/api/discovery/run", headers=headers).status_code == 200
+    assert api.post("/api/discovery/run", headers=headers).status_code == 429
+    api.put("/api/preferences", headers=headers, json={"target_titles": ["BI Analyst"]})
+    assert api.post("/api/discovery/run", headers=headers).status_code == 200
+
+
+def test_thin_results_trigger_a_broader_search(api, new_user, use_source):
+    headers = new_user()
+    api.put("/api/profile", headers=headers, json={
+        "headline": "Admin Head", "current_location": "Pune", "timezone": "UTC",
+    })
+    source = use_source(BroadSource([
+        found("b1", "Head - Administration", "Acme", location="Pune"),
+        found("b2", "Civil Engineer", "Beta", location="Pune"),
+    ]))
+    result = api.post("/api/discovery/run", headers=headers).json()
+    assert source.broad_calls == [("Admin Head", "Pune")]
+    assert (result["new"], result["off_target"]) == (1, 1)
 
 
 def test_off_target_titles_are_not_saved(api, new_user, use_source):

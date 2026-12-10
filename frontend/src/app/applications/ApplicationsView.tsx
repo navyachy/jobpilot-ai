@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import Link from "next/link";
 import { useEffect, useState, type CSSProperties } from "react";
 
@@ -54,7 +56,7 @@ export default function ApplicationsView({ email }: { email: string }) {
     let active = true;
     (async () => {
       try {
-        await apiJson("/api/me/initialize", { method: "POST" });
+        await ensureInitialized();
         const loaded = await apiJson<ApplicationSummary[]>("/api/applications");
         if (active) setApps(loaded);
       } catch (err) {

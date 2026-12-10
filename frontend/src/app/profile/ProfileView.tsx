@@ -1,5 +1,7 @@
 "use client";
 
+import { ensureInitialized } from "@/lib/api";
+
 import { useCallback, useEffect, useState } from "react";
 
 import AppHeader from "@/components/AppHeader";
@@ -26,7 +28,7 @@ export default function ProfileView({ email }: { email: string }) {
         let active = true;
         (async () => {
             try {
-                await apiJson("/api/me/initialize", { method: "POST" });
+                await ensureInitialized();
                 const [loadedProfile, loadedResumes] = await Promise.all([
                     apiJson<Profile>("/api/profile"),
                     apiJson<ResumeSummary[]>("/api/resumes"),

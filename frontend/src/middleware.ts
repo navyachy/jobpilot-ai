@@ -23,15 +23,14 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  // Refreshes the session if needed and confirms the user with Supabase.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Refreshes the session if needed and verifies the token locally (ES256 public key).
+  const { data } = await supabase.auth.getClaims();
+  const signedIn = Boolean(data?.claims);
 
   const isProtected = PROTECTED_PREFIXES.some((prefix) =>
     request.nextUrl.pathname.startsWith(prefix),
   );
-  if (!user && isProtected) {
+  if (!signedIn && isProtected) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.search = "";
